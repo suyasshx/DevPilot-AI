@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.models.execution import TestRun, TestEvaluation, ExecutionLog
+from app.models.execution import TestRun, ExecutionLog
+from app.models.evaluation import TestEvaluation
 
 
 def test_workflow_run_endpoint_end_to_end(client: TestClient, sample_spec_content: str) -> None:
