@@ -32,9 +32,9 @@ def reset_test_state() -> Generator[None, None, None]:
 
 @pytest.fixture
 def client() -> Generator[httpx.Client, None, None]:
-    """Synchronous HTTPX client with ASGI transport."""
-    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-    with httpx.Client(transport=transport, base_url="http://testserver") as c:
+    """Synchronous test client (httpx.Client subclass) that returns 500s instead of raising."""
+    from fastapi.testclient import TestClient
+    with TestClient(app, raise_server_exceptions=False, base_url="http://testserver") as c:
         yield c
 
 
