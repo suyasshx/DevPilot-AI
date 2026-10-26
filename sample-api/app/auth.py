@@ -8,7 +8,7 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-from sample-api.app.database import db
+from .database import db
 
 JWT_SECRET_KEY = "devpilot-insecure-sample-jwt-secret-do-not-use-in-production"
 JWT_ALGORITHM = "HS256"
