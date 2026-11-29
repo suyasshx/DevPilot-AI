@@ -82,7 +82,8 @@ async def generate_test_cases(
     provider: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Synthesize declarative test cases using LLM or contract-grounded mock."""
-    active_provider = provider or get_llm_provider(force_mock=True)
+    # Honour configuration: Groq when GROQ_API_KEY is set, otherwise the offline mock.
+    active_provider = provider or get_llm_provider()
 
     user_prompt = build_generation_user_prompt(
         endpoint_path=endpoint_meta["path"],

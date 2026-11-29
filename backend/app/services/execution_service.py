@@ -334,7 +334,7 @@ class ExecutionService:
 
             res: ExecutionResultItem = await executor.execute_test(
                 endpoint_path=endpoint.path,
-                http_method=endpoint.http_method,
+                http_method=endpoint.method,
                 test_case=tc_item,
                 auth_token_override=request.auth_token_override,
             )

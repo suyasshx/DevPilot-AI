@@ -7,6 +7,7 @@ import re
 from typing import List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from ..core.text import slugify
 from ..models.project import Project
 from ..models.spec import ApiSpecification, ApiEndpoint
 from ..ingestion.openapi_parser import OpenAPIParser, ParsedSpecification
@@ -21,9 +22,7 @@ class SpecService:
     @staticmethod
     def _slugify(text: str) -> str:
         """Create URL-safe slug from project name."""
-        s = text.lower().strip()
-        s = re.sub(r"[^\w\s-]", "", s)
-        return re.sub(r"[-\s]+", "-", s)
+        return slugify(text)
 
     async def create_project(
         self,

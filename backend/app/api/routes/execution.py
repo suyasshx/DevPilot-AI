@@ -4,13 +4,16 @@ Provides endpoints for querying past execution sessions, inspecting granular tes
 triggering regression reruns, and streaming live execution telemetry via Server-Sent Events (SSE).
 """
 
+import json
 import logging
-from typing import Optional
+from typing import AsyncGenerator, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...db.session import get_db
+from ...models.execution import ExecutionLog
 from ...schemas.execution import (
     PaginatedTestRunsResponse,
     TestRunDetailResponse,
@@ -30,6 +33,21 @@ router = APIRouter(
     tags=["Test Execution & Telemetry"],
     dependencies=[Depends(get_project_or_404)],
 )
+
+
+_TERMINAL_RUN_STATUSES = {"completed", "failed"}
+_MAX_REPLAY_LOG_LINES = 2000
+_MAX_LIVE_STREAM_SECONDS = 30 * 60
+
+
+def _sse(event_type: str, data: dict) -> str:
+    return f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
+
+
+async def _replay_finished_run(run_uuid: str, run_status: str, messages: list) -> AsyncGenerator[str, None]:
+    for message in messages:
+        yield _sse("log", {"message": message})
+    yield _sse("completed" if run_status == "completed" else "failed", {"run_uuid": run_uuid, "status": run_status})
 
 
 async def _get_run_or_404(db: AsyncSession, project_id: str, run_id: str):
@@ -187,8 +205,22 @@ async def stream_run_telemetry(
     """
     run_detail = await _get_run_or_404(db, project_id, run_id)
 
-    # Stream from broadcaster using the run's id or run_uuid
-    stream_generator = telemetry_broadcaster.subscribe(run_id=run_detail.id)
+    if run_detail.status in _TERMINAL_RUN_STATUSES:
+        # Finished runs (including ones from before a restart, when the in-memory buffer
+        # is empty) are replayed from the database and the stream then closes.
+        log_rows = (
+            await db.execute(
+                select(ExecutionLog.message)
+                .where(ExecutionLog.run_id == run_detail.id)
+                .order_by(ExecutionLog.timestamp.asc())
+                .limit(_MAX_REPLAY_LOG_LINES)
+            )
+        ).scalars().all()
+        stream_generator = _replay_finished_run(run_detail.run_uuid, run_detail.status, list(log_rows))
+    else:
+        stream_generator = telemetry_broadcaster.subscribe(
+            run_id=run_detail.id, max_duration_seconds=_MAX_LIVE_STREAM_SECONDS
+        )
 
     return StreamingResponse(
         stream_generator,

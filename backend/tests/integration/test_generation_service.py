@@ -35,13 +35,10 @@ async def test_generation_service_end_to_end(
 
     # 2. Ingest OpenAPI spec
     spec_service = SpecService()
-    spec = await spec_service.upload_specification(
+    spec, _endpoints = await spec_service.ingest_specification(
         db=async_db,
         project_id=project.id,
         raw_content=sample_spec_content,
-        format_type="json",
-        title="Sample E-Commerce API",
-        version="1.0.0",
     )
 
     # Index endpoints for RAG
@@ -51,7 +48,7 @@ async def test_generation_service_end_to_end(
     res = await async_db.execute(
         select(ApiEndpoint).where(
             ApiEndpoint.spec_id == spec.id,
-            ApiEndpoint.path == "/api/v1/orders",
+            ApiEndpoint.path == "/orders",
             ApiEndpoint.method == "POST",
         )
     )
@@ -74,7 +71,7 @@ async def test_generation_service_end_to_end(
     # 5. Assertions on generated response
     assert session_response.project_id == project.id
     assert session_response.endpoint_id == orders_endpoint.id
-    assert session_response.endpoint_path == "/api/v1/orders"
+    assert session_response.endpoint_path == "/orders"
     assert session_response.http_method == "POST"
     assert len(session_response.generated_test_cases) > 0
     assert session_response.validation_summary["persisted_count"] > 0
@@ -102,18 +99,16 @@ async def test_generation_service_self_repair_loop(
     await async_db.refresh(project)
 
     spec_service = SpecService()
-    spec = await spec_service.upload_specification(
+    spec, _endpoints = await spec_service.ingest_specification(
         db=async_db,
         project_id=project.id,
         raw_content=sample_spec_content,
-        format_type="json",
-        title="Repair Spec",
     )
 
     res = await async_db.execute(
         select(ApiEndpoint).where(
             ApiEndpoint.spec_id == spec.id,
-            ApiEndpoint.path == "/api/v1/orders",
+            ApiEndpoint.path == "/orders",
             ApiEndpoint.method == "POST",
         )
     )
@@ -158,7 +153,7 @@ def test_test_case_api_routes(client: TestClient, sample_spec_content: str) -> N
     assert endpoints_resp.status_code == 200
     endpoints = endpoints_resp.json()
     assert len(endpoints) > 0
-    orders_ep = next((ep for ep in endpoints if ep["path"] == "/api/v1/orders" and ep["method"] == "POST"), endpoints[0])
+    orders_ep = next((ep for ep in endpoints if ep["path"] == "/orders" and ep["method"] == "POST"), endpoints[0])
 
     # 4. POST /projects/{project_id}/generation/generate
     gen_payload = {

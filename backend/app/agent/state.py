@@ -44,6 +44,11 @@ class QAWorkflowState(TypedDict, total=False):
     # Database persistence & audit
     test_run_id: Optional[str]
     run_uuid: Optional[str]
+    # Runtime dependencies injected by run_qa_agent_workflow. They must be declared here:
+    # LangGraph silently drops state keys that are not part of the schema.
+    _db: Optional[Any]
+    _provider: Optional[Any]
+
     workflow_status: str  # "discovering", "generating", "validating", "repairing", "executing", "evaluating", "completed", "failed"
     status_message: str
     execution_logs: List[str]

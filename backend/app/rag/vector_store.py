@@ -24,6 +24,7 @@ class SearchResult:
     endpoint_path: Optional[str] = None
     http_method: Optional[str] = None
     metadata: Dict[str, Any] = None
+    source_uri: Optional[str] = None
 
 
 def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
@@ -98,6 +99,7 @@ class VectorStore:
                     endpoint_path=chunk_ep,
                     http_method=chunk_method,
                     metadata=chunk.metadata_json,
+                    source_uri=doc.source_uri,
                 )
             )
 

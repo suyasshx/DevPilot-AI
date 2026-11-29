@@ -6,7 +6,8 @@ import os
 import io
 from fastapi.testclient import TestClient
 
-WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# tests/<unit|integration>/file.py -> repository root is three levels up
+WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 
 def test_knowledge_upload_and_search(client: TestClient) -> None:

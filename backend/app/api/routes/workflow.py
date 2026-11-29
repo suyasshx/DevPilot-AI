@@ -108,6 +108,65 @@ async def run_workflow(
     )
     db.add(test_eval)
 
+    # Persist generated test cases and their individual results so runs can be inspected,
+    # reported on and re-run later.
+    persisted_case_ids: dict = {}
+    for tc in final_state.get("validated_tests", []):
+        requires_review = bool(tc.get("requires_review", False))
+        db_case = TestCase(
+            project_id=project_id,
+            endpoint_id=endpoint.id,
+            test_id_code=tc.get("test_id_code", "TC-UNKNOWN"),
+            name=tc.get("name", "Unnamed test"),
+            description=tc.get("description"),
+            category=tc.get("category", "positive"),
+            priority=tc.get("priority", "medium"),
+            request_headers=tc.get("request_headers") or {},
+            path_params=tc.get("path_params") or {},
+            query_params=tc.get("query_params") or {},
+            request_body=tc.get("request_body") or {},
+            expected_status=tc.get("expected_status", 200),
+            expected_response_checks=tc.get("expected_response_checks") or {},
+            source_references=tc.get("source_references") or [],
+            generation_model=final_state.get("model_used") or "unknown",
+            requires_review=requires_review,
+            is_approved=not requires_review,
+            is_active=True,
+        )
+        db.add(db_case)
+        await db.flush()
+        persisted_case_ids.setdefault(db_case.test_id_code, []).append(db_case.id)
+
+    classifications = {c.get("test_id_code"): c for c in final_state.get("failure_classifications", [])}
+    for res in final_state.get("execution_results", []):
+        code = res.get("test_id_code")
+        case_ids = persisted_case_ids.get(code)
+        if not case_ids:
+            continue
+        category = "none" if res.get("is_passed") else classifications.get(code, {}).get("category", "contract_violation")
+        if res.get("is_passed"):
+            result_status = "passed"
+        elif category in ("execution_error", "infrastructure_failure"):
+            result_status = "error"
+        else:
+            result_status = "failed"
+        body = res.get("response_body")
+        db.add(
+            TestResult(
+                run_id=test_run.id,
+                test_case_id=case_ids.pop(0),
+                status=result_status,
+                failure_category=category,
+                request_sent_sanitized=res.get("request_sent") or {},
+                response_status_code=res.get("actual_status"),
+                response_headers_sanitized=res.get("response_headers") or {},
+                response_body_sanitized=body if isinstance(body, (dict, list)) else {"raw": body},
+                response_time_ms=res.get("response_time_ms") or 0.0,
+                assertion_evidence=res.get("assertion_evidence") or [],
+                error_message=res.get("error_message"),
+            )
+        )
+
     # Persist Execution Logs
     for log_line in final_state.get("execution_logs", []):
         db.add(ExecutionLog(run_id=test_run.id, log_level="INFO", message=log_line))

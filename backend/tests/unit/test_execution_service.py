@@ -138,17 +138,24 @@ async def test_execution_service_results_query(async_db: AsyncSession) -> None:
     async_db.add(project)
     await async_db.flush()
 
-    spec = ApiSpecification(project_id=project.id, title="Test Spec", version="1.0.0", spec_type="openapi_json")
+    spec = ApiSpecification(
+        project_id=project.id,
+        title="Test Spec",
+        version="1.0.0",
+        raw_content="{}",
+        spec_format="json",
+        checksum_sha256="0" * 64,
+    )
     async_db.add(spec)
     await async_db.flush()
 
     endpoint = ApiEndpoint(
         spec_id=spec.id,
         path="/items",
-        http_method="GET",
+        method="GET",
         summary="Get items",
-        request_schema={},
-        response_schema={},
+        request_body_schema={},
+        responses_schema={},
     )
     async_db.add(endpoint)
     await async_db.flush()

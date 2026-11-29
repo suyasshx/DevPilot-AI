@@ -6,6 +6,7 @@ import uuid
 from typing import List, Optional, TYPE_CHECKING
 from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from ..core.text import slugify
 from ..db.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
@@ -29,7 +30,13 @@ class Project(Base, TimestampMixin):
         default=lambda: str(uuid.uuid4()),
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
-    slug: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(120),
+        index=True,
+        nullable=False,
+        # Derived from the name when not given explicitly.
+        default=lambda ctx: slugify(ctx.get_current_parameters().get("name") or "") or "project",
+    )
     # Owning user. Projects without an owner are visible to admins only.
     owner_id: Mapped[Optional[str]] = mapped_column(
         String(36),

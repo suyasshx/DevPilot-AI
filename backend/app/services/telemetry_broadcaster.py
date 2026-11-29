@@ -6,7 +6,7 @@ Enables live streaming of test execution logs, stage transitions, and telemetry 
 import asyncio
 import json
 import logging
-from typing import Dict, List, Set, AsyncGenerator, Any
+from typing import Dict, List, Optional, Set, AsyncGenerator, Any
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,7 @@ class TelemetryBroadcaster:
         run_id: str,
         initial_history: bool = True,
         heartbeat_interval: float = 15.0,
+        max_duration_seconds: Optional[float] = None,
     ) -> AsyncGenerator[str, None]:
         """
         Subscribes to live SSE events for a specific run.
@@ -84,10 +85,18 @@ class TelemetryBroadcaster:
                 if hist_event["event_type"] in ("completed", "failed", "done"):
                     return
 
-            # 2. Stream real-time events
+            # 2. Stream real-time events (bounded so idle connections can't pile up forever)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + max_duration_seconds if max_duration_seconds else None
             while True:
+                if deadline is not None and loop.time() >= deadline:
+                    yield self._format_sse("timeout", {"message": "Stream time limit reached; reconnect to continue."})
+                    break
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=heartbeat_interval)
+                    wait_for = heartbeat_interval
+                    if deadline is not None:
+                        wait_for = max(0.01, min(heartbeat_interval, deadline - loop.time()))
+                    event = await asyncio.wait_for(queue.get(), timeout=wait_for)
                     yield self._format_sse(event["event_type"], event["data"])
 
                     if event["event_type"] in ("completed", "failed", "done"):

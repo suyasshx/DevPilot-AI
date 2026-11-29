@@ -99,6 +99,12 @@ class LogicalChunker:
             sec = sec.strip()
             if not sec:
                 continue
+            # Skip a preamble that only contains a document title (e.g. "# QA Standards")
+            # with no body text; it carries no retrievable knowledge on its own.
+            if not sec.startswith("##") and all(
+                (not line.strip()) or re.match(r"^#\s+", line) for line in sec.splitlines()
+            ):
+                continue
 
             header_match = re.match(r"^##\s+(.+)$", sec, re.MULTILINE)
             section_title = header_match.group(1).strip() if header_match else f"{doc_title} (Section {idx + 1})"

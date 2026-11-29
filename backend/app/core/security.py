@@ -77,3 +77,36 @@ def decode_access_token(token: str) -> Dict[str, Any]:
     if payload.get("type") != "access" or not isinstance(payload.get("sub"), str):
         raise InvalidTokenError("Invalid token claims")
     return payload
+
+
+REPORT_LINK_TTL_MINUTES = 5
+
+
+def create_report_link_token(user_id: str, project_id: str, run_id: str) -> str:
+    """Short-lived token that grants read access to ONE run report (for plain browser links)."""
+    now = datetime.now(timezone.utc)
+    claims = {
+        "sub": user_id,
+        "iat": now,
+        "nbf": now,
+        "exp": now + timedelta(minutes=REPORT_LINK_TTL_MINUTES),
+        "type": "report",
+        "scope": f"report:{project_id}:{run_id}",
+    }
+    return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_report_link_token(token: str, project_id: str, run_id: str) -> Dict[str, Any]:
+    """Validate a report-link token for exactly this project and run."""
+    try:
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["sub", "exp", "iat"]},
+        )
+    except jwt.PyJWTError as exc:
+        raise InvalidTokenError("Invalid or expired report link") from exc
+    if payload.get("type") != "report" or payload.get("scope") != f"report:{project_id}:{run_id}":
+        raise InvalidTokenError("Report link does not match this report")
+    return payload
