@@ -10,8 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .core.config import settings
-from .core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware
-from .db.session import init_db
+from .core.logging import RequestLoggingMiddleware, configure_logging
+from .core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, rate_limiter
+from .db.session import check_database, init_db
 from .api.router import api_router
 
 logger = logging.getLogger(__name__)
@@ -20,9 +21,13 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan managing startup database initialization."""
-    # Auto-initialize database tables on startup
-    await init_db()
+    configure_logging()
+    if settings.auto_create_tables:
+        # Development/test convenience. Production applies Alembic migrations before start.
+        await init_db()
+    await rate_limiter.startup()
     yield
+    await rate_limiter.shutdown()
 
 
 app = FastAPI(
@@ -64,9 +69,16 @@ app.add_middleware(
 app.add_middleware(
     RateLimitMiddleware,
     settings=settings,
-    auth_paths=[f"{settings.API_V1_PREFIX}/auth/login", f"{settings.API_V1_PREFIX}/auth/register"],
+    auth_paths=[
+        f"{settings.API_V1_PREFIX}/auth/login",
+        f"{settings.API_V1_PREFIX}/auth/register",
+        f"{settings.API_V1_PREFIX}/auth/change-password",
+        f"{settings.API_V1_PREFIX}/auth/password-reset/",
+        f"{settings.API_V1_PREFIX}/auth/verify-email/",
+    ],
 )
 app.add_middleware(SecurityHeadersMiddleware, settings=settings)
+app.add_middleware(RequestLoggingMiddleware)
 
 # Mount API V1 routes
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
@@ -83,7 +95,19 @@ def root() -> dict:
     }
 
 
-@app.get("/health", status_code=status.HTTP_200_OK, tags=["System"])
-def health() -> dict:
-    """Service health probe."""
-    return {"status": "healthy"}
+@app.get("/health/live", status_code=status.HTTP_200_OK, tags=["System"])
+def liveness() -> dict:
+    """Liveness probe: the process is up and serving requests."""
+    return {"status": "alive"}
+
+
+@app.get("/health", tags=["System"])
+@app.get("/health/ready", tags=["System"])
+async def readiness() -> JSONResponse:
+    """Readiness probe: verifies the database answers a query. Returns 503 if not."""
+    checks = {"database": await check_database()}
+    healthy = all(v == "ok" for v in checks.values())
+    return JSONResponse(
+        status_code=status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"status": "healthy" if healthy else "unhealthy", "checks": checks},
+    )

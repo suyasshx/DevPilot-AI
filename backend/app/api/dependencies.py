@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from ..core.config import settings
 from ..db.session import get_db
 from ..core.security import InvalidTokenError, decode_access_token
 from ..services.spec_service import spec_service
@@ -37,7 +38,9 @@ async def get_current_user(
         raise _CREDENTIALS_ERROR
 
     user = await db.get(User, payload["sub"])
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or payload["ver"] != user.token_version:
+        raise _CREDENTIALS_ERROR
+    if settings.REQUIRE_EMAIL_VERIFICATION and not user.email_verified:
         raise _CREDENTIALS_ERROR
     return user
 

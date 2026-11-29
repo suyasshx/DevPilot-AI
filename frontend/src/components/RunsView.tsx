@@ -125,27 +125,27 @@ export const RunsView: React.FC<RunsViewProps> = ({
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             {selectedRunId && (
               <>
-                <a
+                <button
+                  type="button"
                   id="btn-view-report-html"
-                  href={api.getReportHtmlUrl(project.id, selectedRunId)}
-                  target="_blank"
-                  rel="noreferrer"
+                  onClick={() => api.openReport(project.id, selectedRunId, 'view').catch((e) => alert(e.message))}
                   className="btn btn-outline"
                   style={{ fontSize: '0.82rem' }}
                 >
                   <ExternalLink size={15} />
                   <span>View HTML Report</span>
-                </a>
+                </button>
 
-                <a
+                <button
+                  type="button"
                   id="btn-download-report-html"
-                  href={api.getReportDownloadUrl(project.id, selectedRunId)}
+                  onClick={() => api.openReport(project.id, selectedRunId, 'download').catch((e) => alert(e.message))}
                   className="btn btn-outline"
                   style={{ fontSize: '0.82rem' }}
                 >
                   <Download size={15} />
                   <span>Download Report</span>
-                </a>
+                </button>
 
                 <button
                   id="btn-trigger-rerun"

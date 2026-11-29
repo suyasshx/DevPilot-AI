@@ -22,9 +22,16 @@ from app.core.middleware import rate_limiter
 
 TEST_USER_PASSWORD = "Test-Passw0rd!"
 
-# Isolated test engine using in-memory SQLite
-TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
-test_engine = create_async_engine(TEST_DB_URL, echo=False)
+# Isolated test engine: in-memory SQLite by default. Set TEST_DATABASE_URL to run the
+# suite against PostgreSQL (e.g. postgresql+asyncpg://user:pass@localhost:5432/devpilot_test).
+TEST_DB_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+if TEST_DB_URL.startswith("sqlite"):
+    test_engine = create_async_engine(TEST_DB_URL, echo=False)
+else:
+    from sqlalchemy.pool import NullPool
+
+    # NullPool: each asyncio.run() in the fixtures gets a fresh event loop.
+    test_engine = create_async_engine(TEST_DB_URL, echo=False, poolclass=NullPool)
 test_session_factory = async_sessionmaker(
     bind=test_engine,
     class_=AsyncSession,

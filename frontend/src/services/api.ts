@@ -23,8 +23,11 @@ export interface AuthUser {
   email: string;
   username: string;
   is_admin: boolean;
+  email_verified: boolean;
   created_at: string;
 }
+
+export type RegisterResult = { user: AuthUser } | { pendingMessage: string };
 
 interface TokenResponse {
   access_token: string;
@@ -65,6 +68,18 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
   return fallback;
 }
 
+/** POST JSON to a public auth endpoint and return its { message }. */
+async function postMessage(path: string, body: unknown, fallback: string): Promise<string> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res, fallback));
+  const data: { message?: string } = await res.json().catch(() => ({}));
+  return data.message || 'Done.';
+}
+
 /** fetch() wrapper that attaches the Bearer token and signals the app on 401. */
 async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
@@ -91,16 +106,56 @@ export const auth = {
     return data.user;
   },
 
-  async register(email: string, username: string, password: string): Promise<AuthUser> {
+  /** Registers; when email confirmation is required the server answers 202 with a message. */
+  async register(email: string, username: string, password: string): Promise<RegisterResult> {
     const res = await fetch(`${BASE_URL}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, username, password }),
     });
     if (!res.ok) throw new Error(await errorMessage(res, 'Registration failed'));
+    if (res.status === 202) {
+      const body: { message: string } = await res.json();
+      return { pendingMessage: body.message };
+    }
     const data: TokenResponse = await res.json();
     setToken(data.access_token);
-    return data.user;
+    return { user: data.user };
+  },
+
+  async requestPasswordReset(email: string): Promise<string> {
+    return postMessage('/auth/password-reset/request', { email }, 'Could not send reset email');
+  },
+
+  async confirmPasswordReset(token: string, newPassword: string): Promise<string> {
+    return postMessage('/auth/password-reset/confirm', { token, new_password: newPassword }, 'Could not reset password');
+  },
+
+  async confirmEmail(token: string): Promise<string> {
+    return postMessage('/auth/verify-email/confirm', { token }, 'Could not confirm email');
+  },
+
+  async resendVerification(email: string): Promise<string> {
+    return postMessage('/auth/verify-email/resend', { email }, 'Could not resend email');
+  },
+
+  /** Changes the password; other sessions are signed out and this one gets a fresh token. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    const res = await authFetch(`${BASE_URL}/auth/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not change password'));
+    const data: TokenResponse = await res.json();
+    setToken(data.access_token);
+  },
+
+  /** Revokes every session, including this one. */
+  async logoutAll(): Promise<void> {
+    const res = await authFetch(`${BASE_URL}/auth/logout-all`, { method: 'POST' });
+    if (!res.ok && res.status !== 401) throw new Error(await errorMessage(res, 'Could not sign out everywhere'));
+    setToken(null);
   },
 
   /** Returns the logged-in user, or null if there is no valid session. */
@@ -167,7 +222,7 @@ export const api = {
 
   // Knowledge Documents
   async getDocuments(projectId: string): Promise<KnowledgeDocument[]> {
-    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/knowledge/documents`);
+    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/knowledge`);
     if (!res.ok) throw new Error('Failed to fetch knowledge documents');
     return res.json();
   },
@@ -175,7 +230,8 @@ export const api = {
   async uploadDocument(projectId: string, file: File, docType: string = 'qa_guideline'): Promise<any> {
     const formData = new FormData();
     formData.append('file', file);
-    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/knowledge/upload?doc_type=${encodeURIComponent(docType)}`, {
+    formData.append('doc_type', docType);
+    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/knowledge/upload`, {
       method: 'POST',
       body: formData,
     });
@@ -192,8 +248,9 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, top_k: topK }),
     });
-    if (!res.ok) throw new Error('Knowledge search failed');
-    return res.json();
+    if (!res.ok) throw new Error(await errorMessage(res, 'Knowledge search failed'));
+    const data = await res.json();
+    return Array.isArray(data?.results) ? data.results : [];
   },
 
   // Autonomous QA Workflow
@@ -247,12 +304,32 @@ export const api = {
     return res.json();
   },
 
-  // Standalone Report URLs
-  getReportHtmlUrl(projectId: string, runId: string): string {
-    return `${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/report.html`;
-  },
-
-  getReportDownloadUrl(projectId: string, runId: string): string {
-    return `${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/report/download`;
+  // Standalone HTML reports. Browser links can't carry the Authorization header, so we
+  // request a short-lived link that only grants access to this one report.
+  async openReport(projectId: string, runId: string, mode: 'view' | 'download'): Promise<void> {
+    // Open the tab synchronously (inside the click) so popup blockers allow it.
+    const win = mode === 'view' ? window.open('', '_blank') : null;
+    try {
+      const res = await authFetch(
+        `${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/report-link`,
+        { method: 'POST' },
+      );
+      if (!res.ok) throw new Error(await errorMessage(res, 'Could not open report'));
+      const link: { view_url: string; download_url: string } = await res.json();
+      if (mode === 'view' && win) {
+        win.opener = null;
+        win.location.href = link.view_url;
+      } else {
+        const a = document.createElement('a');
+        a.href = link.download_url;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+    } catch (err) {
+      win?.close();
+      throw err;
+    }
   },
 };

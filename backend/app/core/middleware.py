@@ -5,12 +5,15 @@ Both are pure ASGI middleware so they do not buffer streaming (SSE) responses.
 """
 
 import json
+import logging
 import math
 import threading
 import time
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from .config import Settings
+
+logger = logging.getLogger(__name__)
 
 Scope = dict
 Receive = Callable
@@ -19,10 +22,10 @@ ASGIApp = Callable
 
 
 class FixedWindowRateLimiter:
-    """Thread-safe in-memory fixed-window counter keyed by (bucket, client).
+    """Fixed-window counter keyed by (bucket, client).
 
-    Limits are per process: with N workers the effective limit is N times higher.
-    Use a shared store (e.g. Redis) if you scale out horizontally.
+    Uses Redis when REDIS_URL is configured, so limits are shared by every worker and
+    server. Otherwise (or if Redis becomes unreachable) it counts in this process's memory.
     """
 
     def __init__(self, window_seconds: int = 60, max_keys: int = 100_000) -> None:
@@ -30,21 +33,53 @@ class FixedWindowRateLimiter:
         self.max_keys = max_keys
         self._lock = threading.Lock()
         self._counters: Dict[Tuple[str, str], Tuple[int, int]] = {}
+        self._redis = None
+        self._redis_warned = False
 
-    def hit(self, bucket: str, client: str, limit: int) -> Tuple[bool, int, int]:
+    async def startup(self) -> None:
+        from .config import settings
+
+        if settings.REDIS_URL and self._redis is None:
+            import redis.asyncio as redis_asyncio
+
+            self._redis = redis_asyncio.from_url(
+                settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1, decode_responses=True
+            )
+
+    async def shutdown(self) -> None:
+        if self._redis is not None:
+            await self._redis.aclose()
+            self._redis = None
+
+    async def hit(self, bucket: str, client: str, limit: int) -> Tuple[bool, int, int]:
         """Register a request. Returns (allowed, remaining, seconds_until_reset)."""
-        now = time.monotonic()
+        now = time.time()
         window = int(now // self.window_seconds)
         reset_in = max(1, math.ceil((window + 1) * self.window_seconds - now))
-        key = (bucket, client)
+
+        if self._redis is not None:
+            key = f"devpilot:rl:{bucket}:{window}:{client}"
+            try:
+                pipe = self._redis.pipeline(transaction=True)
+                pipe.incr(key)
+                pipe.expire(key, self.window_seconds + 5)
+                count, _ = await pipe.execute()
+                self._redis_warned = False
+                return count <= limit, max(0, limit - count), reset_in
+            except Exception:
+                if not self._redis_warned:
+                    logger.exception("Redis rate-limit store unavailable; falling back to in-process limits")
+                    self._redis_warned = True
+
+        key2 = (bucket, client)
         with self._lock:
             if len(self._counters) >= self.max_keys:
                 self._prune(window)
-            win, count = self._counters.get(key, (window, 0))
+            win, count = self._counters.get(key2, (window, 0))
             if win != window:
                 win, count = window, 0
             count += 1
-            self._counters[key] = (win, count)
+            self._counters[key2] = (win, count)
         return count <= limit, max(0, limit - count), reset_in
 
     def _prune(self, current_window: int) -> None:
@@ -87,7 +122,13 @@ class RateLimitMiddleware:
         return client[0] if client else "unknown"
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not self.settings.RATE_LIMIT_ENABLED or scope.get("method") == "OPTIONS":
+        if (
+            scope["type"] != "http"
+            or not self.settings.RATE_LIMIT_ENABLED
+            or scope.get("method") == "OPTIONS"
+            # Health probes (Docker, load balancers, uptime monitors) must never be throttled.
+            or scope.get("path", "").startswith("/health")
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -97,7 +138,7 @@ class RateLimitMiddleware:
         else:
             bucket, limit = "default", self.settings.RATE_LIMIT_DEFAULT_PER_MINUTE
 
-        allowed, remaining, reset_in = rate_limiter.hit(bucket, self._client_ip(scope), limit)
+        allowed, remaining, reset_in = await rate_limiter.hit(bucket, self._client_ip(scope), limit)
         if not allowed:
             body = json.dumps({"detail": "Too many requests. Please slow down and try again shortly."}).encode()
             await send(

@@ -56,7 +56,7 @@ async def _authorize_report(
         except InvalidTokenError:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Report link is invalid or expired.")
         user = await db.get(User, payload["sub"])
-        if user is None or not user.is_active:
+        if user is None or not user.is_active or payload.get("ver") != user.token_version:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Report link is invalid or expired.")
     else:
         user = await get_current_user(credentials=credentials, db=db)
@@ -101,7 +101,7 @@ async def create_report_link(
     run = await ExecutionService.get_run_detail(db=db, project_id=project_id, run_identifier=run_id)
     if run is None:
         raise _NOT_FOUND
-    token = create_report_link_token(current_user.id, project_id, run.id)
+    token = create_report_link_token(current_user.id, project_id, run.id, current_user.token_version)
     base = f"/api/v1/projects/{project_id}/runs/{run.id}"
     return {
         "view_url": f"{base}/report.html?access={token}",

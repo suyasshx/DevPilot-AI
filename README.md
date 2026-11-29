@@ -124,22 +124,37 @@ DevPilot AI automatically surfaces each defect, captures the raw payload evidenc
 - Node.js 20+
 - (Optional) Groq API Key for live LLM inference (`MockLLMProvider` is active by default for deterministic offline execution).
 
-### Option 1: Running with Docker Compose
+### Option 1: Production deployment (Docker Compose)
 
+Runs the full stack behind automatic HTTPS: **Caddy** (TLS, HTTP/3, HSTS) → **nginx** (dashboard) → **FastAPI** (2 workers) with **PostgreSQL**, **Redis** (shared rate limiting) and a **daily backup** job. Only ports 80 and 443 are exposed.
+
+1. Point a DNS record (e.g. `devpilot.example.com`) at your server and open ports 80 and 443.
+2. Configure secrets:
+   ```bash
+   cp .env.example .env
+   python -c "import secrets; print(secrets.token_urlsafe(64))"   # -> SECRET_KEY
+   python -c "import secrets; print(secrets.token_hex(24))"       # -> POSTGRES_PASSWORD
+   ```
+   Set at least `DOMAIN`, `SECRET_KEY` and `POSTGRES_PASSWORD`. Set the `SMTP_*` values so password-reset emails can be sent, and list the APIs you want to test in `ALLOWED_TARGET_HOSTS`.
+3. Start it:
+   ```bash
+   docker compose up -d --build
+   ```
+   Database migrations run automatically before the API starts. Open `https://<DOMAIN>`, create your account, then set `ALLOW_REGISTRATION=false` and run `docker compose up -d` again if you don't want public sign-ups.
+
+To try the stack locally, use `DOMAIN=localhost` (Caddy issues a local certificate your browser will warn about). Add `--profile demo` to also run the intentionally vulnerable sample target API; never expose that publicly.
+
+**Backups.** The `backup` service writes a compressed `pg_dump` to `./backups` every `BACKUP_INTERVAL_SECONDS` (default daily) and deletes dumps older than `BACKUP_RETENTION_DAYS` (default 14). Copy `./backups` off the server too (e.g. to object storage). To restore:
 ```bash
-# 1. Create your .env and set a strong SECRET_KEY (required)
-cp .env.example .env
-python -c "import secrets; print(secrets.token_urlsafe(64))"   # paste into SECRET_KEY=
-
-# 2. Start everything
-docker compose up --build
+docker compose exec -T postgres pg_restore --clean --if-exists -U devpilot -d devpilot < backups/devpilot-<timestamp>.dump
 ```
-Open the dashboard and create your account on the sign-in screen. The backend (8000) and sample API (8001) are bound to `127.0.0.1` only; browsers reach the API through the dashboard's nginx proxy. Interactive API docs are disabled in production mode.
-- **Web Dashboard:** `http://localhost:3000`
-- **DevPilot AI Backend:** `http://localhost:8000/docs`
-- **Sample Target API:** `http://localhost:8001/docs`
 
----
+**Monitoring.**
+- Point an uptime monitor (UptimeRobot, Better Stack, Healthchecks, ...) at `https://<DOMAIN>/healthz`: it returns `200` when the API can reach the database and `503` when it can't. Docker uses the same check to mark the backend healthy.
+- `GET /health/live` (internal) checks only that the API process is up.
+- All services log to stdout. The backend writes one JSON object per line, including a `request_id` that is also returned to clients as `X-Request-ID`. Ship logs with `docker compose logs` or any log collector. Query strings and tokens are never logged.
+
+**Upgrading.** `git pull && docker compose up -d --build`. New migrations apply on start. After changing models, generate a migration with `cd backend && alembic revision --autogenerate -m "describe change"`; CI fails if a model change has no migration.
 
 ### Option 2: Running Locally
 
@@ -161,9 +176,11 @@ pip install -r sample-api/requirements-dev.txt
 cp .env.example .env
 ```
 
+The backend creates its tables automatically in development (SQLite by default). To use PostgreSQL locally, set `DATABASE_URL=postgresql+asyncpg://...` and run `cd backend && alembic upgrade head`.
+
 #### 2. Run the Test Suites
 ```bash
-# Run all 128 platform unit and integration tests
+# Run all platform unit and integration tests
 python scripts/run_tests.py
 ```
 
@@ -189,12 +206,14 @@ Navigate to `http://localhost:3000`, create an account, and sign in.
 ## Security
 
 - **Accounts & authentication:** users register and sign in with email + password. Passwords are hashed with bcrypt (per-password salt) and never stored or logged in plain text. Sessions use short-lived signed JWT access tokens (`ACCESS_TOKEN_EXPIRE_MINUTES`, default 60).
-- **Authorization:** every API route except `/api/v1/auth/*` requires a token. Projects belong to the user who created them; other users get `404`. Accounts flagged `is_admin` in the database can see all projects (there is intentionally no API to grant admin).
-- **Secrets:** all keys come from environment variables (`.env`, which is git-ignored). In `ENVIRONMENT=production` the app refuses to start without a strong `SECRET_KEY` or with `DEBUG=True`. Set `ALLOW_REGISTRATION=false` once your accounts exist.
-- **Rate limiting:** per-IP limits (default 120 requests/min, 10/min for login and register). Limits are in-memory per process; use a shared store if you scale out.
-- **Hardening:** strict CORS allowlist, security headers and CSP on API and dashboard, upload size limits, input validation, SSRF allowlist (`ALLOWED_TARGET_HOSTS`) for test targets, generic error messages (details only in server logs), non-root read-only containers.
-- **Dependency checks:** CI runs `pip-audit` and `npm audit` on every push.
-- **Sample API:** its four defect toggles are intentional vulnerabilities for demos. Its admin routes require an admin token, and its seed account passwords (in `sample-api/app/database.py`) are public test credentials, so never expose it to the internet.
+- **Account recovery:** "Forgot password" emails a single-use reset link that expires after 30 minutes (only a hash of it is stored). Changing or resetting a password, or "Sign out all devices", immediately revokes every existing session. Optional email verification (`REQUIRE_EMAIL_VERIFICATION=true`).
+- **Authorization:** every API route except `/api/v1/auth/*` requires a token. Projects belong to the user who created them; other users get `404`. Accounts flagged `is_admin` in the database can see all projects (there is intentionally no API to grant admin). HTML reports open through 5-minute links scoped to one report and are served in a sandbox.
+- **Transport:** HTTPS everywhere via Caddy with automatic certificates, HTTP→HTTPS redirect and HSTS.
+- **Secrets:** all keys come from environment variables (`.env`, which is git-ignored). In production the app refuses to start without a strong `SECRET_KEY` or with `DEBUG=True`.
+- **Rate limiting:** per-IP limits (default 120 requests/min, 10/min for sign-in, sign-up and recovery endpoints), shared across workers and servers through Redis.
+- **Hardening:** strict CORS allowlist, security headers and CSP, upload size limits, input validation, SSRF allowlist (`ALLOWED_TARGET_HOSTS`) for test targets, generic error messages (details only in server logs), non-root read-only containers, internal-only database and cache.
+- **Dependency checks:** CI runs `pip-audit` and `npm audit` on every push, and the test suite on both SQLite and PostgreSQL.
+- **Sample API:** its four defect toggles are intentional vulnerabilities for demos. Its admin routes require an admin token, and its seed account passwords (in `sample-api/app/database.py`) are public test credentials. It only runs with `--profile demo`.
 
 ---
 
@@ -214,7 +233,7 @@ Navigate to `http://localhost:3000`, create an account, and sign in.
 │   │   ├── services/          # Business logic: generation, execution, reporting, telemetry broadcaster
 │   │   ├── templates/         # Offline standalone HTML report Jinja2 template
 │   │   └── validation/        # Deterministic contract validator & signature deduplicator
-│   └── tests/                 # Unit & integration test suites (85 tests)
+│   └── tests/                 # Unit & integration test suites (94 tests)
 ├── frontend/                  # React 19 + TypeScript + Vite modern dashboard
 │   ├── src/
 │   │   ├── components/        # Overview, SpecsView, KnowledgeView, WorkflowLaunch, RunsView

@@ -24,3 +24,4 @@ frontend/dist
 backend/tests
 sample-api/tests
 **/requirements-dev.txt
+backups/

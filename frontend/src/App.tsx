@@ -7,6 +7,7 @@ import { WorkflowLaunchView } from './components/WorkflowLaunchView';
 import { RunsView } from './components/RunsView';
 import { ProjectModal } from './components/ProjectModal';
 import { AuthView } from './components/AuthView';
+import { AccountModal } from './components/AccountModal';
 import { api, auth, AuthUser, UNAUTHORIZED_EVENT } from './services/api';
 import { Project, ApiSpecification, ApiEndpoint, KnowledgeDocument, TestRun } from './types/api';
 
@@ -17,6 +18,7 @@ export function App() {
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('overview');
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
 
   // Project Artifacts State
   const [specs, setSpecs] = useState<ApiSpecification[]>([]);
@@ -42,7 +44,13 @@ export function App() {
 
   // Restore an existing session, and drop back to the sign-in screen whenever the API says 401.
   useEffect(() => {
-    auth.me().then(setUser).catch(() => setUser(null));
+    // Password-reset / email-confirmation links always open the sign-in screen.
+    const isAccountLink = ['/reset-password', '/verify-email'].includes(window.location.pathname);
+    if (isAccountLink) {
+      setUser(null);
+    } else {
+      auth.me().then(setUser).catch(() => setUser(null));
+    }
     const onUnauthorized = () => {
       resetWorkspace();
       setUser(null);
@@ -147,6 +155,7 @@ export function App() {
         onOpenNewProjectModal={() => setIsNewProjectModalOpen(true)}
         username={user?.username}
         onLogout={handleLogout}
+        onOpenAccount={() => setIsAccountModalOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -199,6 +208,19 @@ export function App() {
           />
         )}
       </main>
+
+      {user && (
+        <AccountModal
+          isOpen={isAccountModalOpen}
+          user={user}
+          onClose={() => setIsAccountModalOpen(false)}
+          onSignedOutEverywhere={() => {
+            setIsAccountModalOpen(false);
+            resetWorkspace();
+            setUser(null);
+          }}
+        />
+      )}
 
       {/* New Project Modal */}
       <ProjectModal

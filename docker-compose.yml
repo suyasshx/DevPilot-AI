@@ -1,65 +1,157 @@
+# DevPilot AI - production deployment.
+#
+#   cp .env.example .env      # then fill in DOMAIN, SECRET_KEY, POSTGRES_PASSWORD, ...
+#   docker compose up -d --build
+#
+# Only Caddy is exposed (ports 80/443). Everything else is on the internal network.
+# Add "--profile demo" to also run the intentionally vulnerable sample target API.
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
 services:
+  caddy:
+    <<: *hardening
+    image: caddy:2-alpine
+    container_name: devpilot-caddy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - DOMAIN=${DOMAIN:?Set DOMAIN in .env (your public hostname, or localhost for testing)}
+      - CADDY_ACME_EMAIL_OPTION=${ACME_EMAIL:+email ${ACME_EMAIL}}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      frontend:
+        condition: service_started
+
+  frontend:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: devpilot-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+
   backend:
+    <<: *hardening
     build:
       context: .
       dockerfile: backend/Dockerfile
     container_name: devpilot-backend
-    # Only reachable from this machine; browsers go through the frontend's nginx proxy.
-    ports:
-      - "127.0.0.1:8000:8000"
     environment:
       - PROJECT_NAME=DevPilot AI
       - ENVIRONMENT=production
       - DEBUG=false
       # Required. Generate with: python -c "import secrets; print(secrets.token_urlsafe(64))"
-      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in your .env file (see .env.example)}
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env (see .env.example)}
+      - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-devpilot}:${POSTGRES_PASSWORD_URLENCODED:-${POSTGRES_PASSWORD}}@postgres:5432/${POSTGRES_DB:-devpilot}
+      - REDIS_URL=redis://redis:6379/0
+      - PUBLIC_BASE_URL=https://${DOMAIN}
+      - CORS_ORIGINS=["https://${DOMAIN}"]
       - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-true}
-      - DATABASE_URL=sqlite+aiosqlite:////app/data/devpilot.db
-      - ALLOWED_TARGET_HOSTS=["localhost", "127.0.0.1", "sample-api", "testserver"]
+      - REQUIRE_EMAIL_VERIFICATION=${REQUIRE_EMAIL_VERIFICATION:-false}
+      # Hosts the QA agent may send test traffic to (SSRF guard). Add your own APIs here.
+      - ALLOWED_TARGET_HOSTS=${ALLOWED_TARGET_HOSTS:-["sample-api"]}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - CORS_ORIGINS=["http://localhost:3000", "http://127.0.0.1:3000"]
-      # Requests arrive via nginx, which sets X-Real-IP; needed for per-client rate limiting.
+      - GROQ_MODEL=${GROQ_MODEL:-llama-3.3-70b-versatile}
+      - ACCESS_TOKEN_EXPIRE_MINUTES=${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      - RATE_LIMIT_DEFAULT_PER_MINUTE=${RATE_LIMIT_DEFAULT_PER_MINUTE:-120}
+      - RATE_LIMIT_AUTH_PER_MINUTE=${RATE_LIMIT_AUTH_PER_MINUTE:-10}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-DevPilot AI <no-reply@localhost>}
+      - SMTP_SECURITY=${SMTP_SECURITY:-starttls}
+      # Requests arrive via Caddy -> nginx, which set X-Real-IP to the real client address.
       - TRUST_PROXY_HEADERS=true
-    volumes:
-      - devpilot-data:/app/data
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-2}
     read_only: true
     tmpfs:
       - /tmp
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
     depends_on:
-      - sample-api
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine
+    container_name: devpilot-postgres
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-devpilot}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      - POSTGRES_DB=${POSTGRES_DB:-devpilot}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    <<: *hardening
+    image: redis:8-alpine
+    container_name: devpilot-redis
+    # Only holds short-lived rate-limit counters: no persistence needed.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    read_only: true
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  backup:
+    <<: *hardening
+    image: postgres:17-alpine
+    container_name: devpilot-backup
+    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    environment:
+      - PGHOST=postgres
+      - PGUSER=${POSTGRES_USER:-devpilot}
+      - PGPASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      - PGDATABASE=${POSTGRES_DB:-devpilot}
+      - BACKUP_INTERVAL_SECONDS=${BACKUP_INTERVAL_SECONDS:-86400}
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./scripts/backup.sh:/scripts/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Intentionally vulnerable demo target. Only started with: docker compose --profile demo up
   sample-api:
+    <<: *hardening
+    profiles: ["demo"]
     build:
       context: .
       dockerfile: sample-api/Dockerfile
     container_name: devpilot-sample-api
-    ports:
-      - "127.0.0.1:8001:8000"
     environment:
-      # Optional; a random key is generated per start if unset.
       - SAMPLE_API_JWT_SECRET=${SAMPLE_API_JWT_SECRET:-}
     read_only: true
     tmpfs:
       - /tmp
-    security_opt:
-      - no-new-privileges:true
-    restart: unless-stopped
-
-  frontend:
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile
-    container_name: devpilot-frontend
-    ports:
-      - "3000:80"
-    security_opt:
-      - no-new-privileges:true
-    depends_on:
-      - backend
-    restart: unless-stopped
 
 volumes:
-  devpilot-data:
+  caddy-data:
+  caddy-config:
+  postgres-data:
