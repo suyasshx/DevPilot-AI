@@ -4,13 +4,13 @@ Exposes REST endpoints to trigger multi-step LangGraph test automation DAGs,
 monitor execution telemetry, and review 5-way failure taxonomy classifications.
 """
 
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from ...db.session import get_db
-from ...models.project import Project
 from ...models.spec import ApiEndpoint
 from ...models.test_case import TestCase
 from ...models.execution import TestRun, TestResult, ExecutionLog
@@ -18,8 +18,16 @@ from ...models.evaluation import TestEvaluation
 from ...schemas.workflow import WorkflowExecutionRequest, WorkflowExecutionResponse
 from ...agent.graph import run_qa_agent_workflow
 from ...db.base import utc_now
+from ..dependencies import get_endpoint_in_project, get_project_or_404
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["Autonomous QA Workflow"])
+logger = logging.getLogger(__name__)
+
+# Every route requires the caller to own (or administer) {project_id}.
+router = APIRouter(
+    prefix="/projects/{project_id}",
+    tags=["Autonomous QA Workflow"],
+    dependencies=[Depends(get_project_or_404)],
+)
 
 
 @router.post(
@@ -38,13 +46,10 @@ async def run_workflow(
     Discovery -> RAG Grounding -> Test Generation -> Contract Validation -> Self-Repair ->
     Isolated HTTPX Execution -> 5-Way Failure Taxonomy Classification -> Reporting.
     """
-    project = await db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found.")
-
-    endpoint = await db.get(ApiEndpoint, request.endpoint_id)
+    # The endpoint must belong to this project (prevents cross-project access).
+    endpoint = await get_endpoint_in_project(db, project_id, request.endpoint_id)
     if not endpoint:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Endpoint '{request.endpoint_id}' not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Endpoint not found.")
 
     # Assemble initial state
     initial_state = {
@@ -64,10 +69,11 @@ async def run_workflow(
             initial_state=initial_state,
             db=db,
         )
-    except Exception as exc:
+    except Exception:
+        logger.exception("Workflow execution failed for project %s", project_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"LangGraph agent workflow failed during execution: {str(exc)}",
+            detail="Workflow execution failed.",
         )
 
     # Persist TestRun and TestResult records in DB

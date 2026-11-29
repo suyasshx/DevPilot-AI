@@ -24,9 +24,13 @@ jobs:
       - name: Install Python Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt
-          pip install -r sample-api/requirements.txt
-          pip install pytest pytest-asyncio pytest-cov httpx
+          pip install -r backend/requirements-dev.txt
+          pip install -r sample-api/requirements-dev.txt
+
+      - name: Audit Python Dependencies for Known Vulnerabilities
+        run: |
+          pip-audit -r backend/requirements.txt
+          pip-audit -r sample-api/requirements.txt
 
       - name: Run Sample Target API Tests
         run: |
@@ -47,13 +51,17 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: "npm"
-          cache-dependency-path: frontend/package.json
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install Frontend Dependencies
         working-directory: frontend
-        run: npm ci || npm install
+        run: npm ci
+
+      - name: Audit Frontend Dependencies for Known Vulnerabilities
+        working-directory: frontend
+        run: npm audit --audit-level=high
 
       - name: Build Frontend Bundle
         working-directory: frontend

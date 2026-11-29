@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, EmailStr
 # ==========================================
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=50, examples=["testuser"])
-    password: str = Field(..., min_length=1, examples=["SecretPass123!"])
+    password: str = Field(..., min_length=1, max_length=256, examples=["SecretPass123!"])
 
 
 class TokenResponse(BaseModel):
@@ -28,7 +28,7 @@ class TokenResponse(BaseModel):
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50, examples=["qa_tester"])
     email: EmailStr = Field(..., examples=["qa_tester@devpilot.internal"])
-    password: str = Field(..., min_length=6, examples=["ValidPass123!"])
+    password: str = Field(..., min_length=6, max_length=72, examples=["ValidPass123!"])
     role: str = Field(default="user", pattern="^(user|admin|auditor)$")
 
 
@@ -69,8 +69,8 @@ class OrderItem(BaseModel):
 
 
 class OrderCreate(BaseModel):
-    items: List[OrderItem] = Field(..., min_length=1)
-    shipping_address: str = Field(..., min_length=5, examples=["100 Quality Way, Suite 400"])
+    items: List[OrderItem] = Field(..., min_length=1, max_length=100)
+    shipping_address: str = Field(..., min_length=5, max_length=500, examples=["100 Quality Way, Suite 400"])
     payment_method: str = Field(default="credit_card", pattern="^(credit_card|debit_card|paypal)$")
 
 
@@ -96,7 +96,7 @@ class OrderResponse(BaseModel):
 # Admin & Defect Models
 # ==========================================
 class DefectToggleRequest(BaseModel):
-    defect_name: str
+    defect_name: str = Field(..., max_length=100)
     enabled: bool
 
 

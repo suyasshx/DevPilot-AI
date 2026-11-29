@@ -18,6 +18,9 @@ if BACKEND_DIR not in sys.path:
 from app.main import app
 from app.models import Base
 from app.db.session import get_db
+from app.core.middleware import rate_limiter
+
+TEST_USER_PASSWORD = "Test-Passw0rd!"
 
 # Isolated test engine using in-memory SQLite
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
@@ -73,7 +76,22 @@ def client(sample_spec_content: str) -> Generator[TestClient, None, None]:
 
     asyncio.run(_init())
 
+    rate_limiter.reset()
     with TestClient(app, raise_server_exceptions=False) as c:
+        # All non-auth API routes require login: register a user and send its token by default.
+        resp = c.post(
+            "/api/v1/auth/register",
+            json={"email": "owner@example.com", "username": "owner", "password": TEST_USER_PASSWORD},
+        )
+        assert resp.status_code == 201, resp.text
+        c.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
         yield c
 
     app.dependency_overrides.clear()
+    rate_limiter.reset()
+
+    async def _drop() -> None:
+        async with test_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+    asyncio.run(_drop())

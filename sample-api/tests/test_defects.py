@@ -8,7 +8,9 @@ from typing import Dict
 import httpx
 
 
-def test_defect_negative_quantity_allowed(client: httpx.Client, user_auth_headers: Dict[str, str]) -> None:
+def test_defect_negative_quantity_allowed(
+    client: httpx.Client, user_auth_headers: Dict[str, str], admin_auth_headers: Dict[str, str]
+) -> None:
     """
     Verify that enabling 'negative_quantity_allowed' reproduces the regression bug:
     Orders with negative quantity succeed with 201 Created and negative order total.
@@ -17,6 +19,7 @@ def test_defect_negative_quantity_allowed(client: httpx.Client, user_auth_header
     toggle_resp = client.post(
         "/admin/defects/toggle",
         json={"defect_name": "negative_quantity_allowed", "enabled": True},
+        headers=admin_auth_headers,
     )
     assert toggle_resp.status_code == 200
     assert toggle_resp.json()["defects"]["negative_quantity_allowed"] is True
@@ -36,7 +39,9 @@ def test_defect_negative_quantity_allowed(client: httpx.Client, user_auth_header
     assert data["total_amount"] < 0  # Bug reproduced!
 
 
-def test_defect_unhandled_500_on_user_not_found(client: httpx.Client) -> None:
+def test_defect_unhandled_500_on_user_not_found(
+    client: httpx.Client, user_auth_headers: Dict[str, str], admin_auth_headers: Dict[str, str]
+) -> None:
     """
     Verify that enabling 'unhandled_500_on_user_not_found' reproduces an uncaught server crash:
     GET /users/999 returns 500 instead of the documented 404.
@@ -45,14 +50,15 @@ def test_defect_unhandled_500_on_user_not_found(client: httpx.Client) -> None:
     client.post(
         "/admin/defects/toggle",
         json={"defect_name": "unhandled_500_on_user_not_found", "enabled": True},
+        headers=admin_auth_headers,
     )
 
     # 2. Query non-existent user
-    response = client.get("/users/99999")
+    response = client.get("/users/99999", headers=user_auth_headers)
     assert response.status_code == 500  # Uncaught crash reproduced!
 
 
-def test_defect_broken_schema_on_products(client: httpx.Client) -> None:
+def test_defect_broken_schema_on_products(client: httpx.Client, admin_auth_headers: Dict[str, str]) -> None:
     """
     Verify that enabling 'broken_schema_on_products' reproduces a contract schema violation:
     Product price field is returned as corrupted string instead of float.
@@ -61,6 +67,7 @@ def test_defect_broken_schema_on_products(client: httpx.Client) -> None:
     client.post(
         "/admin/defects/toggle",
         json={"defect_name": "broken_schema_on_products", "enabled": True},
+        headers=admin_auth_headers,
     )
 
     # 2. Query product catalog
@@ -73,7 +80,7 @@ def test_defect_broken_schema_on_products(client: httpx.Client) -> None:
     assert "CORRUPTED_STRING" in first_item["price"]  # Contract broken!
 
 
-def test_defect_auth_bypass_on_orders(client: httpx.Client) -> None:
+def test_defect_auth_bypass_on_orders(client: httpx.Client, admin_auth_headers: Dict[str, str]) -> None:
     """
     Verify that enabling 'auth_bypass_on_orders' reproduces a security bypass defect:
     Unauthenticated user can place orders without 401 Unauthorized.
@@ -82,6 +89,7 @@ def test_defect_auth_bypass_on_orders(client: httpx.Client) -> None:
     client.post(
         "/admin/defects/toggle",
         json={"defect_name": "auth_bypass_on_orders", "enabled": True},
+        headers=admin_auth_headers,
     )
 
     # 2. Submit order without auth headers
@@ -94,17 +102,17 @@ def test_defect_auth_bypass_on_orders(client: httpx.Client) -> None:
     assert response.status_code == 201  # Security bypass reproduced!
 
 
-def test_admin_reset_restores_clean_baseline(client: httpx.Client) -> None:
+def test_admin_reset_restores_clean_baseline(client: httpx.Client, admin_auth_headers: Dict[str, str]) -> None:
     """Verify that /admin/reset cleanly restores all defects and database data."""
     # Enable all defects
-    client.post("/admin/defects/toggle", json={"defect_name": "negative_quantity_allowed", "enabled": True})
-    client.post("/admin/defects/toggle", json={"defect_name": "unhandled_500_on_user_not_found", "enabled": True})
+    client.post("/admin/defects/toggle", json={"defect_name": "negative_quantity_allowed", "enabled": True}, headers=admin_auth_headers)
+    client.post("/admin/defects/toggle", json={"defect_name": "unhandled_500_on_user_not_found", "enabled": True}, headers=admin_auth_headers)
 
     # Call reset
-    reset_resp = client.post("/admin/reset")
+    reset_resp = client.post("/admin/reset", headers=admin_auth_headers)
     assert reset_resp.status_code == 200
 
     # Verify defects are all False
-    defects_resp = client.get("/admin/defects")
+    defects_resp = client.get("/admin/defects", headers=admin_auth_headers)
     for name, state in defects_resp.json()["defects"].items():
         assert state is False, f"Defect '{name}' was not reset to False"

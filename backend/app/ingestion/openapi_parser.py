@@ -48,6 +48,14 @@ class OpenAPIParser:
     SUPPORTED_HTTP_METHODS = {"get", "post", "put", "delete", "patch", "options", "head"}
 
     def parse(self, raw_content: str) -> ParsedSpecification:
+        """Parse a specification with a fresh $ref expansion budget for this document."""
+        self._deref_budget = [self.MAX_DEREFERENCE_NODES]
+        try:
+            return self._parse(raw_content)
+        finally:
+            self._deref_budget = None
+
+    def _parse(self, raw_content: str) -> ParsedSpecification:
         """
         Parse and validate raw specification content (JSON or YAML string).
         Raises OpenAPIValidationError on malformed or unsupported specifications.
@@ -93,7 +101,7 @@ class OpenAPIParser:
 
         # Check global security schemes
         global_security = doc.get("security", [])
-        has_global_auth = bool(global_security)
+        has_global_auth = bool(global_security) and all(bool(req) for req in global_security)
 
         # Extract endpoints and dereference components
         endpoints: List[ParsedEndpoint] = []
@@ -148,7 +156,8 @@ class OpenAPIParser:
         # Auth evaluation: operation-level security overrides global security
         op_security = operation.get("security")
         if op_security is not None:
-            auth_required = bool(op_security)
+            # An empty requirement object ({}) in the list means authentication is optional.
+            auth_required = bool(op_security) and all(bool(req) for req in op_security)
         else:
             auth_required = has_global_auth
 
@@ -229,29 +238,53 @@ class OpenAPIParser:
             tags=tags,
         )
 
-    def _dereference(self, doc: Dict[str, Any], obj: Any, visited: Optional[set] = None) -> Any:
+    # Upper bound on nodes produced while dereferencing one document. Nested $refs (or YAML
+    # aliases) can otherwise expand exponentially and hang the server on a tiny upload.
+    MAX_DEREFERENCE_NODES = 1_000_000
+
+    def _dereference(
+        self,
+        doc: Dict[str, Any],
+        obj: Any,
+        visited: Optional[set] = None,
+        _budget: Optional[List[int]] = None,
+    ) -> Any:
         """
         Recursively dereference internal JSON references ($ref) such as '#/components/schemas/User'.
-        Protects against infinite recursion with cycle detection.
+        Protects against infinite recursion with cycle detection and against exponential
+        expansion with a node budget.
         """
         if visited is None:
             visited = set()
+        if _budget is None:
+            # Shared across every call made while parsing the current document.
+            _budget = getattr(self, "_deref_budget", None)
+            if _budget is None:
+                _budget = [self.MAX_DEREFERENCE_NODES]
+
+        _budget[0] -= 1
+        if _budget[0] < 0:
+            raise OpenAPIValidationError(
+                "Specification is too complex to resolve ($ref expansion exceeds the allowed size)."
+            )
 
         if isinstance(obj, dict):
             if "$ref" in obj:
                 ref_path = obj["$ref"]
+                if not isinstance(ref_path, str):
+                    return {"_unresolved_ref": str(ref_path)[:200]}
                 if ref_path in visited:
                     return {"_circular_ref": ref_path}
 
                 visited.add(ref_path)
                 resolved = self._resolve_ref(doc, ref_path)
-                return self._dereference(doc, resolved, visited.copy())
+                return self._dereference(doc, resolved, visited.copy(), _budget)
 
             # Recursively resolve nested dict values
-            return {k: self._dereference(doc, v, visited) for k, v in obj.items()}
+            return {k: self._dereference(doc, v, visited, _budget) for k, v in obj.items()}
 
         elif isinstance(obj, list):
-            return [self._dereference(doc, item, visited) for item in obj]
+            return [self._dereference(doc, item, visited, _budget) for item in obj]
 
         return obj
 

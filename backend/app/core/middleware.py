@@ -1,0 +1,188 @@
+"""
+DevPilot AI - Security middleware: per-IP rate limiting and HTTP security headers.
+
+Both are pure ASGI middleware so they do not buffer streaming (SSE) responses.
+"""
+
+import json
+import math
+import threading
+import time
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
+
+from .config import Settings
+
+Scope = dict
+Receive = Callable
+Send = Callable
+ASGIApp = Callable
+
+
+class FixedWindowRateLimiter:
+    """Thread-safe in-memory fixed-window counter keyed by (bucket, client).
+
+    Limits are per process: with N workers the effective limit is N times higher.
+    Use a shared store (e.g. Redis) if you scale out horizontally.
+    """
+
+    def __init__(self, window_seconds: int = 60, max_keys: int = 100_000) -> None:
+        self.window_seconds = window_seconds
+        self.max_keys = max_keys
+        self._lock = threading.Lock()
+        self._counters: Dict[Tuple[str, str], Tuple[int, int]] = {}
+
+    def hit(self, bucket: str, client: str, limit: int) -> Tuple[bool, int, int]:
+        """Register a request. Returns (allowed, remaining, seconds_until_reset)."""
+        now = time.monotonic()
+        window = int(now // self.window_seconds)
+        reset_in = max(1, math.ceil((window + 1) * self.window_seconds - now))
+        key = (bucket, client)
+        with self._lock:
+            if len(self._counters) >= self.max_keys:
+                self._prune(window)
+            win, count = self._counters.get(key, (window, 0))
+            if win != window:
+                win, count = window, 0
+            count += 1
+            self._counters[key] = (win, count)
+        return count <= limit, max(0, limit - count), reset_in
+
+    def _prune(self, current_window: int) -> None:
+        stale = [k for k, (w, _) in self._counters.items() if w != current_window]
+        for k in stale:
+            del self._counters[k]
+        if len(self._counters) >= self.max_keys:
+            # Still full within one window: drop everything rather than grow without bound.
+            self._counters.clear()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._counters.clear()
+
+
+rate_limiter = FixedWindowRateLimiter()
+
+
+def _header(scope: Scope, name: bytes) -> Optional[str]:
+    for k, v in scope.get("headers", []):
+        if k == name:
+            return v.decode("latin-1")
+    return None
+
+
+class RateLimitMiddleware:
+    """Reject clients that exceed per-minute request budgets with HTTP 429."""
+
+    def __init__(self, app: ASGIApp, settings: Settings, auth_paths: Iterable[str]) -> None:
+        self.app = app
+        self.settings = settings
+        self.auth_paths = tuple(auth_paths)
+
+    def _client_ip(self, scope: Scope) -> str:
+        if self.settings.TRUST_PROXY_HEADERS:
+            real_ip = _header(scope, b"x-real-ip")
+            if real_ip:
+                return real_ip.strip()
+        client = scope.get("client")
+        return client[0] if client else "unknown"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not self.settings.RATE_LIMIT_ENABLED or scope.get("method") == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        path: str = scope.get("path", "")
+        if path.startswith(self.auth_paths):
+            bucket, limit = "auth", self.settings.RATE_LIMIT_AUTH_PER_MINUTE
+        else:
+            bucket, limit = "default", self.settings.RATE_LIMIT_DEFAULT_PER_MINUTE
+
+        allowed, remaining, reset_in = rate_limiter.hit(bucket, self._client_ip(scope), limit)
+        if not allowed:
+            body = json.dumps({"detail": "Too many requests. Please slow down and try again shortly."}).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 429,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                        (b"retry-after", str(reset_in).encode()),
+                        (b"x-ratelimit-limit", str(limit).encode()),
+                        (b"x-ratelimit-remaining", b"0"),
+                    ]
+                    + SecurityHeadersMiddleware.api_headers(self.settings),
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+
+        async def send_with_headers(message: dict) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                headers.append((b"x-ratelimit-limit", str(limit).encode()))
+                headers.append((b"x-ratelimit-remaining", str(remaining).encode()))
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+# Swagger UI / ReDoc load their assets from jsDelivr and run inline scripts.
+_DOCS_CSP = (
+    "default-src 'none'; "
+    "script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; "
+    "style-src 'self' https://cdn.jsdelivr.net https://fonts.googleapis.com 'unsafe-inline'; "
+    "img-src 'self' data: https://fastapi.tiangolo.com https://cdn.redoc.ly; "
+    "font-src https://fonts.gstatic.com; "
+    "connect-src 'self'; worker-src blob:; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
+_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+_DOCS_PATHS = ("/docs", "/redoc")
+
+
+class SecurityHeadersMiddleware:
+    """Attach defensive HTTP headers to every response (without overriding ones already set)."""
+
+    def __init__(self, app: ASGIApp, settings: Settings) -> None:
+        self.app = app
+        self.settings = settings
+
+    @staticmethod
+    def api_headers(settings: Settings, csp: str = _API_CSP) -> List[Tuple[bytes, bytes]]:
+        headers = [
+            (b"x-content-type-options", b"nosniff"),
+            (b"x-frame-options", b"DENY"),
+            (b"referrer-policy", b"no-referrer"),
+            (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+            (b"cross-origin-opener-policy", b"same-origin"),
+            (b"cross-origin-resource-policy", b"same-origin"),
+            (b"content-security-policy", csp.encode()),
+        ]
+        if settings.is_production:
+            headers.append((b"strict-transport-security", b"max-age=63072000; includeSubDomains"))
+        return headers
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path: str = scope.get("path", "")
+        csp = _DOCS_CSP if path.startswith(_DOCS_PATHS) else _API_CSP
+        extra = self.api_headers(self.settings, csp)
+        if path.startswith("/api/"):
+            extra.append((b"cache-control", b"no-store"))
+
+        async def send_with_headers(message: dict) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                existing = {k.lower() for k, _ in headers}
+                headers.extend((k, v) for k, v in extra if k not in existing)
+                # Do not advertise the server implementation.
+                headers = [(k, v) for k, v in headers if k.lower() != b"server"]
+                message["headers"] = headers
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

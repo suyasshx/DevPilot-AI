@@ -1,0 +1,79 @@
+"""
+DevPilot AI - Password hashing and JWT access token utilities.
+"""
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict
+
+import bcrypt
+import jwt
+
+from .config import settings
+
+# bcrypt only uses the first 72 bytes of a password; longer inputs are rejected
+# at the schema layer so two different long passwords can never collide.
+BCRYPT_MAX_PASSWORD_BYTES = 72
+
+# Pre-computed hash used to equalise timing when a login targets an unknown account.
+_DUMMY_HASH = bcrypt.hashpw(b"devpilot-timing-equaliser", bcrypt.gensalt(rounds=settings.BCRYPT_ROUNDS))
+
+
+class InvalidTokenError(Exception):
+    """Raised when an access token is missing, malformed, expired or tampered with."""
+
+
+def hash_password(password: str) -> str:
+    """Hash a password with bcrypt and a per-password random salt."""
+    password_bytes = password.encode("utf-8")
+    if len(password_bytes) > BCRYPT_MAX_PASSWORD_BYTES:
+        raise ValueError(f"Password must be at most {BCRYPT_MAX_PASSWORD_BYTES} bytes.")
+    return bcrypt.hashpw(password_bytes, bcrypt.gensalt(rounds=settings.BCRYPT_ROUNDS)).decode("utf-8")
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    """Constant-time verification of a password against a bcrypt hash."""
+    password_bytes = password.encode("utf-8")
+    if len(password_bytes) > BCRYPT_MAX_PASSWORD_BYTES:
+        return False
+    try:
+        return bcrypt.checkpw(password_bytes, password_hash.encode("utf-8"))
+    except ValueError:
+        return False
+
+
+def burn_password_check() -> None:
+    """Spend the same time as a real check, so unknown accounts can't be detected by timing."""
+    bcrypt.checkpw(b"devpilot-timing-equaliser-x", _DUMMY_HASH)
+
+
+def create_access_token(subject: str, extra_claims: Dict[str, Any] | None = None) -> str:
+    """Create a signed, expiring JWT access token for a user id."""
+    now = datetime.now(timezone.utc)
+    claims: Dict[str, Any] = {
+        "sub": subject,
+        "iat": now,
+        "nbf": now,
+        "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        "jti": uuid.uuid4().hex,
+        "type": "access",
+    }
+    if extra_claims:
+        claims.update({k: v for k, v in extra_claims.items() if k not in claims})
+    return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_access_token(token: str) -> Dict[str, Any]:
+    """Validate signature, expiry and token type; return the claims."""
+    try:
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["sub", "exp", "iat"]},
+        )
+    except jwt.PyJWTError as exc:
+        raise InvalidTokenError("Invalid or expired token") from exc
+    if payload.get("type") != "access" or not isinstance(payload.get("sub"), str):
+        raise InvalidTokenError("Invalid token claims")
+    return payload

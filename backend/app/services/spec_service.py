@@ -25,23 +25,34 @@ class SpecService:
         s = re.sub(r"[^\w\s-]", "", s)
         return re.sub(r"[-\s]+", "-", s)
 
-    async def create_project(self, db: AsyncSession, name: str, description: Optional[str] = None) -> Project:
-        """Create a new project or return existing project with identical slug."""
+    async def create_project(
+        self,
+        db: AsyncSession,
+        name: str,
+        description: Optional[str] = None,
+        owner_id: Optional[str] = None,
+    ) -> Project:
+        """Create a new project, or return the owner's existing project with an identical slug."""
         slug = self._slugify(name)
-        result = await db.execute(select(Project).where(Project.slug == slug))
+        stmt = select(Project).where(Project.slug == slug)
+        stmt = stmt.where(Project.owner_id == owner_id) if owner_id is not None else stmt.where(Project.owner_id.is_(None))
+        result = await db.execute(stmt)
         existing = result.scalar_one_or_none()
         if existing:
             return existing
 
-        project = Project(name=name, slug=slug, description=description)
+        project = Project(name=name, slug=slug, description=description, owner_id=owner_id)
         db.add(project)
         await db.commit()
         await db.refresh(project)
         return project
 
-    async def list_projects(self, db: AsyncSession) -> List[Project]:
-        """List all registered projects."""
-        result = await db.execute(select(Project).order_by(Project.created_at.desc()))
+    async def list_projects(self, db: AsyncSession, owner_id: Optional[str] = None, include_all: bool = False) -> List[Project]:
+        """List projects owned by a user (or every project when include_all is True)."""
+        stmt = select(Project).order_by(Project.created_at.desc())
+        if not include_all:
+            stmt = stmt.where(Project.owner_id == owner_id)
+        result = await db.execute(stmt)
         return list(result.scalars().all())
 
     async def get_project(self, db: AsyncSession, project_id: str) -> Optional[Project]:

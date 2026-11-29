@@ -32,6 +32,13 @@ class TestRun(Base, TimestampMixin):
         nullable=False,
     )
     run_uuid: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    # Source run when this run is a regression rerun.
+    parent_run_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("test_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     target_base_url: Mapped[str] = mapped_column(String(500), nullable=False)
     status: Mapped[str] = mapped_column(
         String(30),

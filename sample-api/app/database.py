@@ -9,13 +9,25 @@ from typing import Dict, Any, List
 from threading import Lock
 from datetime import datetime, timezone
 import copy
+import os
+
+import bcrypt
+
+
+def _seed_hash(password: str) -> str:
+    rounds = int(os.environ.get("SAMPLE_API_BCRYPT_ROUNDS", "12"))
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=rounds)).decode("utf-8")
+
+
+# Seed accounts are public demo/test credentials (documented in README and tests).
+# Only their bcrypt hashes are kept in the in-memory store; hashed once at import.
 
 INITIAL_USERS: Dict[int, Dict[str, Any]] = {
     1: {
         "id": 1,
         "username": "qa_user",
         "email": "qa_user@devpilot.internal",
-        "password": "SecretPass123!",
+        "password_hash": _seed_hash("SecretPass123!"),
         "role": "user",
         "is_active": True,
         "created_at": "2026-01-01T00:00:00Z",
@@ -24,7 +36,7 @@ INITIAL_USERS: Dict[int, Dict[str, Any]] = {
         "id": 2,
         "username": "admin_user",
         "email": "admin@devpilot.internal",
-        "password": "AdminPass123!",
+        "password_hash": _seed_hash("AdminPass123!"),
         "role": "admin",
         "is_active": True,
         "created_at": "2026-01-01T00:00:00Z",
@@ -33,7 +45,7 @@ INITIAL_USERS: Dict[int, Dict[str, Any]] = {
         "id": 3,
         "username": "inactive_user",
         "email": "inactive@devpilot.internal",
-        "password": "InactivePass123!",
+        "password_hash": _seed_hash("InactivePass123!"),
         "role": "user",
         "is_active": False,
         "created_at": "2026-01-01T00:00:00Z",

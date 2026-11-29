@@ -9,7 +9,8 @@ from ...db.session import get_db
 from ...services.spec_service import spec_service
 from ...schemas.project import ProjectCreate, ProjectResponse
 from ...models.project import Project
-from ..dependencies import get_project_or_404
+from ...models.user import User
+from ..dependencies import get_current_user, get_project_or_404
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 
@@ -23,12 +24,14 @@ router = APIRouter(prefix="/projects", tags=["Projects"])
 async def create_project(
     payload: ProjectCreate,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> ProjectResponse:
-    """Create a new project workspace or return existing one by slug."""
+    """Create a new project workspace owned by the caller, or return their existing one by slug."""
     project = await spec_service.create_project(
         db=db,
         name=payload.name,
         description=payload.description,
+        owner_id=current_user.id,
     )
     return ProjectResponse.model_validate(project)
 
@@ -41,9 +44,10 @@ async def create_project(
 )
 async def list_projects(
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> List[ProjectResponse]:
-    """Retrieve all registered projects ordered by creation date."""
-    projects = await spec_service.list_projects(db)
+    """Retrieve the caller's projects (admins see all) ordered by creation date."""
+    projects = await spec_service.list_projects(db, owner_id=current_user.id, include_all=current_user.is_admin)
     return [ProjectResponse.model_validate(p) for p in projects]
 
 

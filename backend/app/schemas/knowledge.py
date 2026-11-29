@@ -31,9 +31,9 @@ class SearchChunkItem(BaseModel):
 
 
 class SearchQueryRequest(BaseModel):
-    query: str = Field(..., min_length=2, examples=["negative item quantity"])
-    endpoint_path: Optional[str] = Field(default=None, examples=["/orders"])
-    method: Optional[str] = Field(default=None, examples=["POST"])
+    query: str = Field(..., min_length=2, max_length=1000, examples=["negative item quantity"])
+    endpoint_path: Optional[str] = Field(default=None, max_length=500, examples=["/orders"])
+    method: Optional[str] = Field(default=None, max_length=10, examples=["POST"])
     top_k: int = Field(default=5, ge=1, le=20)
 
 

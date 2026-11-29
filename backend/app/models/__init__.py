@@ -4,6 +4,7 @@ Exports all models to ensure complete metadata registration.
 """
 
 from ..db.base import Base
+from .user import User
 from .project import Project
 from .spec import ApiSpecification, ApiEndpoint
 from .knowledge import KnowledgeDocument, DocumentChunk
@@ -13,6 +14,7 @@ from .evaluation import TestEvaluation
 
 __all__ = [
     "Base",
+    "User",
     "Project",
     "ApiSpecification",
     "ApiEndpoint",

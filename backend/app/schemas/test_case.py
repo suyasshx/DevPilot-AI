@@ -5,7 +5,10 @@ Defines structured data contracts for AI-generated test cases, validation result
 
 from typing import List, Dict, Any, Optional
 from datetime import datetime
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+from .validators import reject_control_chars
+
+_TEST_CATEGORIES = {"positive", "negative", "boundary", "security", "regression"}
 
 
 class GeneratedTestCaseItem(BaseModel):
@@ -43,16 +46,32 @@ class GeneratedTestCaseItem(BaseModel):
 
 class TestGenerationRequest(BaseModel):
     """Payload to trigger test case generation for an endpoint."""
-    endpoint_id: str = Field(..., description="UUID of target endpoint in database")
+    endpoint_id: str = Field(..., max_length=36, description="UUID of target endpoint in database")
     testing_objective: str = Field(
         default="Generate comprehensive test cases covering positive, boundary, negative, and regression scenarios.",
+        max_length=2000,
         description="Natural language objective for the test generation session",
     )
     categories: List[str] = Field(
         default=["positive", "negative", "boundary", "security", "regression"],
+        min_length=1,
+        max_length=5,
         description="Filter which categories of test cases to generate",
     )
-    model_override: Optional[str] = None
+    model_override: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9._:/-]{1,100}$")
+
+    @field_validator("testing_objective")
+    @classmethod
+    def _check_objective(cls, v: str) -> str:
+        return reject_control_chars(v)
+
+    @field_validator("categories")
+    @classmethod
+    def _check_categories(cls, v: List[str]) -> List[str]:
+        unknown = set(v) - _TEST_CATEGORIES
+        if unknown:
+            raise ValueError(f"Unknown categories: {sorted(unknown)}")
+        return list(dict.fromkeys(v))
 
 
 class TestCaseResponse(BaseModel):
@@ -84,14 +103,21 @@ class TestCaseResponse(BaseModel):
 
 class TestCaseUpdateRequest(BaseModel):
     """Payload to approve, reject, or edit a test case."""
-    name: Optional[str] = None
-    description: Optional[str] = None
-    priority: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    priority: Optional[str] = Field(default=None, pattern="^(critical|high|medium|low)$")
     is_approved: Optional[bool] = None
     is_active: Optional[bool] = None
     requires_review: Optional[bool] = None
-    expected_status: Optional[int] = None
+    expected_status: Optional[int] = Field(default=None, ge=100, le=599)
     request_body: Optional[Dict[str, Any]] = None
+
+    @field_validator("name", "description")
+    @classmethod
+    def _check_text(cls, v: Optional[str]) -> Optional[str]:
+        return reject_control_chars(v) if v is not None else v
 
 
 class GenerationSessionResponse(BaseModel):

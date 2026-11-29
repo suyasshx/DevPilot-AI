@@ -7,17 +7,10 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, status, Depends
 from ..models import OrderCreate, OrderResponse, OrderItemResponse, ErrorResponse
 from ..database import db
-from ..auth import get_current_user, security_scheme
+from ..auth import get_optional_user
 from ..defects import defect_manager
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
-
-
-def get_optional_user(credentials=Depends(security_scheme)) -> Optional[Dict[str, Any]]:
-    """Return the user if a token is supplied, else None (so the route can decide to 401 or, in defect mode, bypass)."""
-    if not credentials or not credentials.credentials:
-        return None
-    return get_current_user(credentials)
 
 
 @router.post(

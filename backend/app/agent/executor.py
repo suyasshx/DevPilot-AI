@@ -14,6 +14,15 @@ from ..schemas.test_case import GeneratedTestCaseItem
 from ..core.config import settings
 
 
+_SENSITIVE_HEADER_MARKERS = ("auth", "cookie", "token", "secret", "password", "api-key", "apikey", "x-api", "session")
+
+
+def _is_sensitive_header(name: str) -> bool:
+    """True for headers that may carry credentials and must never be persisted in clear text."""
+    lowered = name.lower()
+    return any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS)
+
+
 @dataclass
 class ExecutionResultItem:
     """Evidentiary result from executing a single test case."""
@@ -48,8 +57,10 @@ class TestHarnessExecutor:
     def _validate_host_security(self, url: str) -> None:
         """Enforce SSRF guardrail checking host allowlist."""
         parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError("Security violation: only http:// and https:// targets are allowed.")
         host = (parsed.hostname or "").lower()
-        if host not in self.allowed_hosts:
+        if host not in [h.lower() for h in self.allowed_hosts]:
             raise ValueError(
                 f"Security violation: Target host '{host}' is not in ALLOWED_TARGET_HOSTS ({self.allowed_hosts})."
             )
@@ -78,7 +89,7 @@ class TestHarnessExecutor:
         request_record = {
             "method": http_method.upper(),
             "url": full_url,
-            "headers": {k: ("***" if "auth" in k.lower() else v) for k, v in headers.items()},
+            "headers": {k: ("***" if _is_sensitive_header(k) else v) for k, v in headers.items()},
             "query_params": test_case.query_params,
             "body": test_case.request_body,
         }
@@ -143,7 +154,7 @@ class TestHarnessExecutor:
                     is_passed=is_passed,
                     response_time_ms=latency_ms,
                     request_sent=request_record,
-                    response_headers=dict(resp.headers),
+                    response_headers={k: ("***" if _is_sensitive_header(k) else v) for k, v in resp.headers.items()},
                     response_body=resp_body,
                     assertion_evidence=assertion_evidence,
                     error_type=error_type,

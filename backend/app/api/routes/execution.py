@@ -4,13 +4,13 @@ Provides endpoints for querying past execution sessions, inspecting granular tes
 triggering regression reruns, and streaming live execution telemetry via Server-Sent Events (SSE).
 """
 
+import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...db.session import get_db
-from ...models.project import Project
 from ...schemas.execution import (
     PaginatedTestRunsResponse,
     TestRunDetailResponse,
@@ -20,18 +20,24 @@ from ...schemas.execution import (
 )
 from ...services.execution_service import ExecutionService
 from ...services.telemetry_broadcaster import telemetry_broadcaster
+from ..dependencies import get_project_or_404
 
-router = APIRouter(prefix="/projects/{project_id}/runs", tags=["Test Execution & Telemetry"])
+logger = logging.getLogger(__name__)
+
+# Every route requires the caller to own (or administer) {project_id}.
+router = APIRouter(
+    prefix="/projects/{project_id}/runs",
+    tags=["Test Execution & Telemetry"],
+    dependencies=[Depends(get_project_or_404)],
+)
 
 
-async def _verify_project(project_id: str, db: AsyncSession) -> Project:
-    project = await db.get(Project, project_id)
-    if not project:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Project '{project_id}' not found.",
-        )
-    return project
+async def _get_run_or_404(db: AsyncSession, project_id: str, run_id: str):
+    """Resolve a run that belongs to this project (by id or run_uuid) or raise 404."""
+    run_detail = await ExecutionService.get_run_detail(db=db, project_id=project_id, run_identifier=run_id)
+    if not run_detail:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Test run not found.")
+    return run_detail
 
 
 @router.get(
@@ -44,11 +50,10 @@ async def list_test_runs(
     project_id: str,
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    status: Optional[str] = Query(None, description="Filter by status: queued, running, completed, failed"),
+    status: Optional[str] = Query(None, max_length=20, description="Filter by status: queued, running, completed, failed"),
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedTestRunsResponse:
     """Retrieve paginated test execution runs for a project with duration and pass rate aggregates."""
-    await _verify_project(project_id, db)
     return await ExecutionService.list_runs(
         db=db,
         project_id=project_id,
@@ -70,18 +75,7 @@ async def get_test_run(
     db: AsyncSession = Depends(get_db),
 ) -> TestRunDetailResponse:
     """Fetch complete telemetry for a single test run by database UUID or human-readable run_uuid."""
-    await _verify_project(project_id, db)
-    run_detail = await ExecutionService.get_run_detail(
-        db=db,
-        project_id=project_id,
-        run_identifier=run_id,
-    )
-    if not run_detail:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Test run '{run_id}' not found in project '{project_id}'.",
-        )
-    return run_detail
+    return await _get_run_or_404(db, project_id, run_id)
 
 
 @router.get(
@@ -95,18 +89,20 @@ async def list_run_test_results(
     run_id: str,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
-    status: Optional[str] = Query(None, description="Filter by status: passed, failed, error, skipped"),
+    status: Optional[str] = Query(None, max_length=20, description="Filter by status: passed, failed, error, skipped"),
     failure_category: Optional[str] = Query(
         None,
+        max_length=40,
         description="Filter by 5-way taxonomy: none, generation_error, invalid_test, contract_violation, execution_error, infrastructure_failure",
     ),
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedTestResultsResponse:
     """Fetch granular test case results with sanitized payloads, latency, and failure classifications."""
-    await _verify_project(project_id, db)
+    run_detail = await _get_run_or_404(db, project_id, run_id)
     return await ExecutionService.list_run_results(
         db=db,
-        run_id=run_id,
+        run_id=run_detail.id,
+        project_id=project_id,
         skip=skip,
         limit=limit,
         status_filter=status,
@@ -127,16 +123,14 @@ async def get_test_result(
     db: AsyncSession = Depends(get_db),
 ) -> TestResultResponse:
     """Retrieve full evidentiary audit telemetry and assertion failure details for a single test."""
-    await _verify_project(project_id, db)
+    # Resolve the run within this project first, then require the result to belong to it.
+    run_detail = await _get_run_or_404(db, project_id, run_id)
     result = await ExecutionService.get_result_detail(db=db, result_id=result_id)
-    if not result or (result.run_id != run_id and run_id not in (result.run_id,)):
-        # Check if run_id matched run_uuid
-        run_detail = await ExecutionService.get_run_detail(db, project_id, run_id)
-        if not run_detail or result.run_id != run_detail.id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Test result '{result_id}' not found for run '{run_id}'.",
-            )
+    if not result or result.run_id != run_detail.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Test result not found.",
+        )
     return result
 
 
@@ -157,7 +151,6 @@ async def rerun_test_run(
     When failed_only is True, selectively re-executes tests that failed or produced errors,
     producing a new tracked TestRun with parent lineage.
     """
-    await _verify_project(project_id, db)
     try:
         new_run = await ExecutionService.rerun_run(
             db=db,
@@ -167,10 +160,11 @@ async def rerun_test_run(
         )
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
-    except Exception as exc:
+    except Exception:
+        logger.exception("Rerun failed for run %s in project %s", run_id, project_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to execute rerun: {str(exc)}",
+            detail="Failed to execute rerun.",
         )
 
     # Return detail of the newly created rerun
@@ -191,13 +185,7 @@ async def stream_run_telemetry(
     Subscribes to live Server-Sent Events (SSE) for an active or completed test run.
     Yields historical log buffers followed by real-time execution logs, progress, and done events.
     """
-    await _verify_project(project_id, db)
-    run_detail = await ExecutionService.get_run_detail(db, project_id, run_id)
-    if not run_detail:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Test run '{run_id}' not found.",
-        )
+    run_detail = await _get_run_or_404(db, project_id, run_id)
 
     # Stream from broadcaster using the run's id or run_uuid
     stream_generator = telemetry_broadcaster.subscribe(run_id=run_detail.id)

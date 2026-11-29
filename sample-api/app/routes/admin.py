@@ -3,12 +3,19 @@ DevPilot AI - Admin & Test Environment Control Routes.
 Allows the test automation harness to reset data and toggle intentional defects.
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from ..models import DefectToggleRequest, DefectStatusResponse
 from ..defects import defect_manager
 from ..database import db
+from ..auth import require_admin
 
-router = APIRouter(prefix="/admin", tags=["Admin & Test Automation Control"])
+# Every admin route requires a Bearer token for an account whose stored role is "admin".
+router = APIRouter(
+    prefix="/admin",
+    tags=["Admin & Test Automation Control"],
+    dependencies=[Depends(require_admin)],
+    responses={401: {"description": "Missing or invalid Bearer token"}, 403: {"description": "Administrator privileges required"}},
+)
 
 
 @router.get("/defects", response_model=DefectStatusResponse, summary="Inspect defect toggles")
@@ -24,7 +31,7 @@ def toggle_defect(payload: DefectToggleRequest) -> DefectStatusResponse:
     if not success:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unknown defect name '{payload.defect_name}'. Available: {list(defect_manager.get_status().keys())}",
+            detail=f"Unknown defect name. Available: {list(defect_manager.get_status().keys())}",
         )
     return DefectStatusResponse(defects=defect_manager.get_status())
 

@@ -1,21 +1,32 @@
-version: '3.8'
-
 services:
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     container_name: devpilot-backend
+    # Only reachable from this machine; browsers go through the frontend's nginx proxy.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - PROJECT_NAME=DevPilot AI
-      - DATABASE_URL=sqlite+aiosqlite:///devpilot.db
+      - ENVIRONMENT=production
+      - DEBUG=false
+      # Required. Generate with: python -c "import secrets; print(secrets.token_urlsafe(64))"
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in your .env file (see .env.example)}
+      - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-true}
+      - DATABASE_URL=sqlite+aiosqlite:////app/data/devpilot.db
       - ALLOWED_TARGET_HOSTS=["localhost", "127.0.0.1", "sample-api", "testserver"]
-      - GROQ_API_KEY=${GROQ_API_KEY:-""}
-      - CORS_ORIGINS=["http://localhost:3000", "http://localhost:80", "http://127.0.0.1:3000"]
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - CORS_ORIGINS=["http://localhost:3000", "http://127.0.0.1:3000"]
+      # Requests arrive via nginx, which sets X-Real-IP; needed for per-client rate limiting.
+      - TRUST_PROXY_HEADERS=true
     volumes:
-      - ./data:/app/data
+      - devpilot-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
     depends_on:
       - sample-api
@@ -26,7 +37,15 @@ services:
       dockerfile: sample-api/Dockerfile
     container_name: devpilot-sample-api
     ports:
-      - "8001:8000"
+      - "127.0.0.1:8001:8000"
+    environment:
+      # Optional; a random key is generated per start if unset.
+      - SAMPLE_API_JWT_SECRET=${SAMPLE_API_JWT_SECRET:-}
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   frontend:
@@ -36,6 +55,11 @@ services:
     container_name: devpilot-frontend
     ports:
       - "3000:80"
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - backend
     restart: unless-stopped
+
+volumes:
+  devpilot-data:
