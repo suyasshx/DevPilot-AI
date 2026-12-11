@@ -24,7 +24,6 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 _CONTRACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
-_BUG_ID = re.compile(r"\b(BUG-[A-Z]{2,5}-\d{2,4})\b")
 _COUNT_LIKE = re.compile(r"(quantity|qty|count|amount|units)", re.IGNORECASE)
 _LOGIN_LIKE = re.compile(r"(login|signin|sign-in|token)", re.IGNORECASE)
 NO_AUTH_HEADER = {"Authorization": ""}  # empty value: the executor won't inject a token
@@ -212,6 +211,73 @@ def _set_path(body: Dict[str, Any], dotted: str, value: Any) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Known-defect regression
+# ---------------------------------------------------------------------------
+
+_BUG_BLOCK = re.compile(r"ID:\s*(BUG-[A-Z]{2,5}-\d{2,4})(.*?)(?=ID:\s*BUG-[A-Z]{2,5}-\d{2,4}|\Z)", re.DOTALL)
+_BUG_ENDPOINT = re.compile(r"Endpoint:\s*([A-Z]+)\s+(\S+)")
+
+
+def _norm_path(path: str) -> str:
+    return re.sub(r"\{[^}]*\}", "{}", path.strip().rstrip("/") or "/")
+
+
+def _bugs_for_endpoint(rag_context: str, method: str, path: str) -> List[Dict[str, str]]:
+    """Bug reports in the retrieved context that were filed against this method and path."""
+    bugs: Dict[str, Dict[str, str]] = {}
+    for bug_id, text in _BUG_BLOCK.findall(rag_context or ""):
+        endpoint = _BUG_ENDPOINT.search(text)
+        if not endpoint:
+            continue
+        if endpoint.group(1).upper() == method and _norm_path(endpoint.group(2)) == _norm_path(path):
+            bugs.setdefault(bug_id, {"id": bug_id, "text": text.lower()})
+    return [bugs[k] for k in sorted(bugs)]
+
+
+def _bug_regression(bugs, boundaries, valid_body, body_schema, path_params, int_path_params,
+                    auth_required, success_code, validation_code, schema_check, has_404):
+    """Pick the scenario that re-checks what the endpoint's bug reports describe.
+
+    Returns (name, description, expected status, request overrides), or None when no
+    scenario fits; the caller then falls back to a contract smoke test.
+    """
+    text = " ".join(b["text"] for b in bugs)
+    if int_path_params and has_404 and re.search(r"non-existent|not found|does not exist|missing record|404", text):
+        pname = int_path_params[0]["name"]
+        return ("Regression: unknown " + pname + " still returns 404",
+                "A reported defect crashed on IDs that don't exist; checks the endpoint still answers 404, not 5xx.",
+                404, {"params": {**path_params, pname: 987654}})
+    if isinstance(valid_body, dict) and re.search(r"quantit|negative|<= ?0|zero|boundary|minimum", text):
+        body = json.loads(json.dumps(valid_body))
+        changed = False
+        for dotted, _fs in _numeric_body_fields(body_schema):
+            if _COUNT_LIKE.search(dotted.split(".")[-1]):
+                try:
+                    _set_path(body, dotted, 0)
+                    changed = True
+                except (KeyError, IndexError, TypeError):
+                    continue
+        if changed:
+            return ("Regression: zero quantity is still rejected",
+                    "A reported defect accepted non-positive quantities; re-sends one at zero and expects a validation error.",
+                    validation_code, {"body": body})
+        if boundaries:
+            name, override = boundaries[0]
+            return (f"Regression: {name[0].lower()}{name[1:]}",
+                    "A reported defect accepted out-of-range values; re-sends one and expects a validation error.",
+                    validation_code, override)
+    if schema_check and re.search(r"schema|type|string instead|serializ|contract", text):
+        return ("Regression: response still matches the documented schema",
+                "A reported defect returned fields of the wrong type; repeats the request and validates every item.",
+                success_code, {"checks": schema_check, "priority": "high"})
+    if auth_required and re.search(r"auth|token|credential|401|unauthori", text):
+        return ("Regression: missing credentials are still rejected",
+                "A reported defect let unauthenticated requests through; re-sends without credentials.",
+                401, {"headers": NO_AUTH_HEADER, "priority": "critical"})
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Test synthesis
 # ---------------------------------------------------------------------------
 
@@ -237,7 +303,6 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
         if p.get("required")
     }
     is_login = (not auth_required) and "password" in (body_schema.get("properties") or {}) and bool(_LOGIN_LIKE.search(path)) and _has(contract, 401)
-    bug_ids = sorted(set(_BUG_ID.findall(rag_context or "")))
 
     cases: List[Dict[str, Any]] = []
     counter = iter(range(1, 100))
@@ -337,25 +402,22 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
             401, headers=NO_AUTH_HEADER, priority="critical",
             refs=["OpenAPI contract: security requirement", "QA guideline: auth security rules"])
 
-    # 6. Regression: re-check known defects from the knowledge base, or a schema smoke test
-    if boundaries and bug_ids:
-        name, override = boundaries[0]
-        if "body" in override:
-            body = json.loads(json.dumps(override["body"]))
-            for dotted, fs in _numeric_body_fields(body_schema):
-                if _COUNT_LIKE.search(dotted.split(".")[-1]):
-                    _set_path(body, dotted, 0)
-            override = {"body": body}
-        add("regression", f"Regression guard for {', '.join(bug_ids[:2])}",
-            "Re-runs the scenario behind previously reported defects so a fix can't silently regress.",
-            validation_code, refs=bug_ids[:3], **override)
+    # 6. Regression: re-check known defects reported for this exact endpoint, or a schema smoke test
+    known_bugs = _bugs_for_endpoint(rag_context, method, path)
+    regression = _bug_regression(known_bugs, boundaries, valid_body, body_schema, path_params,
+                                 int_path_params, auth_required, success_code, validation_code, schema_check,
+                                 has_404=_has(contract, 404)) if known_bugs else None
+    if regression:
+        name, description, expected, kwargs = regression
+        ids = [b["id"] for b in known_bugs]
+        add("regression", f"{name} ({', '.join(ids[:2])})", description, expected, refs=ids[:3], **kwargs)
     elif not is_login:
         # Fresh unique values so create-style endpoints don't hit a duplicate (409) from the positive test.
         smoke_body = sample_value(body_schema, unique=uuid.uuid4().hex[:8]) if (is_write and body_schema) else {}
         add("regression", f"Regression smoke: {method} {path} still honours its contract",
             "Repeats the happy path to catch contract drift between releases.",
             success_code, body=smoke_body, checks=schema_check,
-            refs=bug_ids[:3] or ["OpenAPI contract"], priority="medium")
+            refs=[b["id"] for b in known_bugs][:3] or ["OpenAPI contract"], priority="medium")
 
     wanted = set(categories or [])
     selected = [c for c in cases if not wanted or c["category"] in wanted]

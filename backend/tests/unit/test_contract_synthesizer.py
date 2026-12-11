@@ -6,13 +6,24 @@ import json
 import os
 
 from app.agent.executor import schema_violations
+from app.ingestion.chunking import LogicalChunker
 from app.ingestion.openapi_parser import OpenAPIParser
 from app.llm.contract_synthesizer import NO_AUTH_HEADER, extract_contract, synthesize_test_cases
 from app.llm.prompts import build_generation_user_prompt
 from app.schemas.test_case import GeneratedTestCaseItem
 
 SPEC = os.path.join(os.path.dirname(__file__), "..", "..", "..", "sample-api", "openapi", "sample_ecommerce_spec.json")
+BUGS = os.path.join(os.path.dirname(__file__), "..", "..", "..", "sample-data", "bug-reports")
 ALL = ["positive", "negative", "boundary", "security", "regression"]
+
+
+def _bug_context() -> str:
+    """All sample bug reports, formatted the way retrieval hands them to the generator."""
+    chunker = LogicalChunker()
+    return "\n\n".join(
+        chunker.chunk_bug_report(open(os.path.join(BUGS, name), encoding="utf-8").read()).chunk_text
+        for name in sorted(os.listdir(BUGS))
+    )
 
 
 def _contract(method: str, path: str) -> dict:
@@ -31,7 +42,7 @@ def _contract(method: str, path: str) -> dict:
 
 
 def test_orders_cases_are_grounded_in_the_contract() -> None:
-    cases = synthesize_test_cases(_contract("POST", "/orders"), ALL, "BUG-ORD-042")
+    cases = synthesize_test_cases(_contract("POST", "/orders"), ALL, _bug_context())
     for c in cases:
         GeneratedTestCaseItem(**c)  # every case is schema-valid
     by_cat = {}
@@ -145,3 +156,54 @@ def test_schema_violations_nullable_list_types_and_one_of() -> None:
     # oneOf: exactly one branch must match (1 is both an integer and a number).
     assert schema_violations(1, {"oneOf": [{"type": "integer"}, {"type": "number"}]})
     assert schema_violations(1.5, {"oneOf": [{"type": "integer"}, {"type": "number"}]}) == []
+
+
+def _regression(method: str, path: str, rag: str) -> dict:
+    return next(c for c in synthesize_test_cases(_contract(method, path), ["regression"], rag) if c["category"] == "regression")
+
+
+def test_regression_targets_the_bug_filed_for_this_endpoint() -> None:
+    rag = _bug_context()
+
+    orders = _regression("POST", "/orders", rag)
+    assert orders["source_references"] == ["BUG-ORD-042"]
+    assert orders["expected_status"] == 422 and orders["request_body"]["items"][0]["quantity"] == 0
+
+    users = _regression("GET", "/users/{user_id}", rag)
+    assert users["source_references"] == ["BUG-USR-019"]
+    assert users["expected_status"] == 404 and users["path_params"]["user_id"] == 987654
+
+    products = _regression("GET", "/products", rag)
+    assert products["source_references"] == ["BUG-PRD-088"]
+    assert products["expected_status"] == 200 and "response_schema" in products["expected_response_checks"]
+
+    # No bug was filed for this endpoint: a plain contract smoke test that cites none of them.
+    other = _regression("GET", "/products", rag.replace("Endpoint: GET /products", "Endpoint: GET /elsewhere"))
+    assert other["source_references"] == ["OpenAPI contract"] and other["name"].startswith("Regression smoke")
+    assert _regression("GET", "/products", "")["source_references"] == ["OpenAPI contract"]
+
+
+def test_regression_survives_bodies_without_the_counted_field() -> None:
+    contract = {
+        "method": "POST", "path": "/carts", "auth_required": False,
+        "declared_responses": {"201": {}, "422": {}},
+        "request_body_schema": {"type": "object", "properties": {"lines": {
+            "type": "array", "maxItems": 0,
+            "items": {"type": "object", "properties": {"quantity": {"type": "integer"}}}}}},
+        "parameters": [],
+    }
+    rag = "[HISTORICAL-BUG-REPORT] ID: BUG-CRT-001\nTitle: x\nEndpoint: POST /carts\nnegative quantity accepted"
+    cases = synthesize_test_cases(contract, ALL, rag)  # must not raise
+    assert any(c["category"] == "regression" for c in cases)
+
+
+def test_schema_violations_keep_sibling_constraints_and_check_every_item() -> None:
+    with_any = {"anyOf": [{"type": "object"}, {"type": "null"}], "required": ["id"]}
+    assert schema_violations({}, with_any)  # matches an option, but 'id' is still required
+    assert schema_violations({"id": 1}, with_any) == []
+    with_one = {"oneOf": [{"type": "object"}], "properties": {"price": {"type": "number"}}}
+    assert schema_violations({"price": "9.99"}, with_one)
+    items = {"type": "array", "items": {"type": "object", "properties": {"price": {"type": "number"}}}}
+    late_bad = [{"price": 1.0}] * 80 + [{"price": "1.0"}]
+    assert any("[80]" in p for p in schema_violations(late_bad, items))
+    assert len(schema_violations([{"price": "x"}] * 1000, items)) == 5

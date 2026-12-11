@@ -12,6 +12,7 @@ import httpx
 
 from ..schemas.test_case import GeneratedTestCaseItem
 from ..core.config import settings
+from ..core.urls import has_dot_segments, relative_to_target
 
 
 _SENSITIVE_HEADER_MARKERS = ("auth", "cookie", "token", "secret", "password", "api-key", "apikey", "x-api", "session")
@@ -51,13 +52,14 @@ def schema_violations(value: Any, schema: Dict[str, Any], where: str = "body", l
             options = [o for o in s["anyOf"] if isinstance(o, dict)]
             if not any(not schema_violations(v, o, at, 1) for o in options):
                 problems.append(f"{at}: value {str(v)[:40]!r} matches none of the allowed types")
-            return
+                return
+            # Matched an option; constraints next to anyOf (type, required, properties...) still apply.
         if isinstance(s.get("oneOf"), list):
             options = [o for o in s["oneOf"] if isinstance(o, dict)]
             matches = sum(1 for o in options if not schema_violations(v, o, at, 1))
             if matches != 1:
                 problems.append(f"{at}: value {str(v)[:40]!r} must match exactly one allowed schema (matched {matches})")
-            return
+                return
         if v is None and s.get("nullable"):
             return
         kind = s.get("type")
@@ -76,7 +78,9 @@ def schema_violations(value: Any, schema: Dict[str, Any], where: str = "body", l
                 if key in v:
                     walk(v[key], sub, f"{at}.{key}")
         elif isinstance(v, list) and isinstance(s.get("items"), dict):
-            for i, item in enumerate(v[:50]):
+            for i, item in enumerate(v):
+                if len(problems) >= limit:
+                    break
                 walk(item, s["items"], f"{at}[{i}]")
 
     walk(value, schema, where)
@@ -124,6 +128,18 @@ class TestHarnessExecutor:
             raise ValueError(
                 f"Security violation: Target host '{host}' is not in ALLOWED_TARGET_HOSTS ({self.allowed_hosts})."
             )
+        if has_dot_segments(url):
+            raise ValueError("Security violation: target paths may not contain '.' or '..' segments.")
+        if settings.DEMO_MODE:
+            # The public demo shares one target (the sample API, whose admin password is public).
+            # Requests must stay inside it, and its admin routes are off limits, so uploaded
+            # specs can't use the agent to reach other local ports, this server's own API, or
+            # the demo target's admin controls.
+            relative = relative_to_target(url, settings.DEMO_TARGET_BASE_URL)
+            if relative is None:
+                raise ValueError("Security violation: in the demo, tests can only target the bundled sample API.")
+            if relative.rstrip("/") == "/admin" or relative.startswith("/admin/"):
+                raise ValueError("Security violation: the demo target's admin routes can't be tested.")
 
     async def execute_test(
         self,

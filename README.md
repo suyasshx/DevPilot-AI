@@ -40,7 +40,7 @@ With the bugs switched off, the same tests all pass, so the agent doesn't report
 - **Full-stack product.** FastAPI backend, React + TypeScript dashboard, live log streaming (Server-Sent Events), and self-contained HTML reports.
 - **Security.** User accounts with bcrypt and JWT, per-user data isolation, email password reset, rate limiting (Redis-backed), security headers and CSP, SSRF protection for test targets, and sanitized logs.
 - **Deployment.** The live demo runs as a single Python process on Render's free tier, described in one file (`render.yaml`). A static replay of a real session is rebuilt and published to GitHub Pages by CI on every push. PostgreSQL with Alembic migrations, health checks and structured logs are supported for real use.
-- **Tested.** 152 automated tests (backend and sample API). CI runs them on SQLite and PostgreSQL, checks that every database model change has a migration, and audits dependencies for known vulnerabilities.
+- **Tested.** 160+ automated tests (backend and sample API). CI runs them on SQLite and PostgreSQL, checks that every database model change has a migration, and audits dependencies for known vulnerabilities.
 
 | Inspecting a caught bug | Running the agent |
 |---|---|

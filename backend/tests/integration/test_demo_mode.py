@@ -127,3 +127,44 @@ def test_demo_target_token_only_for_bundled_target(monkeypatch: pytest.MonkeyPat
     assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8000/sample-apix"))) is None
     monkeypatch.setattr(settings, "DEMO_MODE", False)
     assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8000/sample-api"))) is None
+
+
+def test_periodic_cleanup_keeps_accounts_within_the_cap(client: TestClient, demo_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DEMO_MAX_ACCOUNTS", 2)
+    for _ in range(2):
+        _start_demo(client)
+
+    async def _cleanup(making_room: bool) -> int:
+        async with test_session_factory() as s:
+            removed = await demo_service.cleanup_demo_accounts(s, making_room=making_room)
+            await s.commit()
+            return removed
+
+    assert asyncio.run(_cleanup(False)) == 0  # at the cap: nothing to remove on a schedule
+    assert asyncio.run(_cleanup(True)) == 1   # a new sign-up frees one slot
+
+
+def test_demo_agent_stays_inside_the_sample_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.agent.executor import TestHarnessExecutor
+
+    monkeypatch.setattr(settings, "DEMO_MODE", True)
+    monkeypatch.setattr(settings, "DEMO_TARGET_BASE_URL", "http://127.0.0.1:8000/sample-api")
+    check = TestHarnessExecutor("http://127.0.0.1:8000/sample-api", allowed_hosts=["127.0.0.1"])._validate_host_security
+
+    check("http://127.0.0.1:8000/sample-api/orders")
+    check("http://127.0.0.1:8000/sample-api/users/1")
+    for url in (
+        "http://127.0.0.1:8000/sample-api/admin/defects",       # demo target's admin controls
+        "http://127.0.0.1:8000/sample-api/admin",
+        "http://127.0.0.1:8000/sample-api/../api/v1/projects",  # escapes the base path
+        "http://127.0.0.1:8000/sample-api/%2e%2e/api/v1/projects",
+        "http://127.0.0.1:8000/api/v1/projects",                # this server's own API
+        "http://127.0.0.1:6379/",                               # another local port
+    ):
+        with pytest.raises(ValueError):
+            check(url)
+
+    monkeypatch.setattr(settings, "DEMO_MODE", False)
+    check("http://127.0.0.1:8000/api/v1/projects")  # self-hosted installs may target anything allowed
+    with pytest.raises(ValueError):
+        check("http://127.0.0.1:8000/x/../y")

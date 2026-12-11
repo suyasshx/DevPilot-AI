@@ -15,6 +15,7 @@ from .core.config import settings
 from .core.logging import RequestLoggingMiddleware, configure_logging
 from .core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, rate_limiter
 from .db.session import check_database, engine, init_db
+from .services.demo_service import demo_cleanup_loop
 from .api.router import api_router
 from .web import (
     SAMPLE_API_MOUNT_PATH,
@@ -27,6 +28,7 @@ from .web import (
 
 logger = logging.getLogger(__name__)
 _sample_db = None
+DEMO_CLEANUP_INTERVAL_SECONDS = 15 * 60
 
 
 @asynccontextmanager
@@ -37,14 +39,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Development/test convenience. Production applies Alembic migrations before start.
         await init_db()
     await rate_limiter.startup()
-    reset_task = None
+    tasks = []
     if _sample_db is not None and sample_api_reset_interval() > 0:
-        reset_task = asyncio.create_task(sample_api_reset_loop(_sample_db, sample_api_reset_interval()))
+        tasks.append(asyncio.create_task(sample_api_reset_loop(_sample_db, sample_api_reset_interval())))
+    if settings.DEMO_MODE:
+        tasks.append(asyncio.create_task(demo_cleanup_loop(DEMO_CLEANUP_INTERVAL_SECONDS)))
     try:
         yield
     finally:
-        if reset_task:
-            reset_task.cancel()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await rate_limiter.shutdown()
         # Close pooled database connections cleanly on shutdown (worker restarts, deploys).
         await engine.dispose()

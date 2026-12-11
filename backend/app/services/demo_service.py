@@ -12,10 +12,10 @@ Demo accounts are removed after DEMO_ACCOUNT_TTL_HOURS. When the QA agent target
 bundled sample API, it signs in there automatically so authenticated tests work.
 """
 
+import asyncio
 import logging
 import secrets
 import time
-import urllib.parse
 from datetime import timedelta
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -25,6 +25,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.config import settings
+from ..core.urls import is_within_target
 from ..db.base import utc_now
 from ..models.evaluation import TestEvaluation
 from ..models.execution import ExecutionLog, TestResult, TestRun
@@ -62,13 +63,7 @@ def _data_dir() -> Path:
 
 def _same_target(url: str, target: str) -> bool:
     """True when `url` points at the demo target: same scheme, host and port, within its base path."""
-    pa, pb = urllib.parse.urlparse(url), urllib.parse.urlparse(target)
-    port = lambda p: p.port or (443 if p.scheme == "https" else 80)  # noqa: E731
-    if (pa.scheme, (pa.hostname or "").lower(), port(pa)) != (pb.scheme, (pb.hostname or "").lower(), port(pb)):
-        return False
-    base = pb.path.rstrip("/")
-    path = pa.path.rstrip("/")
-    return path == base or path.startswith(base + "/")
+    return is_within_target(url, target)
 
 
 # ---------------------------------------------------------------------------
@@ -140,8 +135,11 @@ async def delete_users_and_data(db: AsyncSession, user_ids: List[str]) -> None:
     await db.execute(delete(User).where(User.id.in_(user_ids)))
 
 
-async def cleanup_demo_accounts(db: AsyncSession) -> int:
-    """Remove expired demo accounts, and the oldest ones beyond DEMO_MAX_ACCOUNTS."""
+async def cleanup_demo_accounts(db: AsyncSession, making_room: bool = True) -> int:
+    """Remove expired demo accounts, and the oldest ones beyond DEMO_MAX_ACCOUNTS.
+
+    `making_room` keeps one slot free for an account about to be created.
+    """
     cutoff = utc_now() - timedelta(hours=settings.DEMO_ACCOUNT_TTL_HOURS)
     expired = list(
         (await db.execute(select(User.id).where(User.is_demo.is_(True), User.created_at < cutoff))).scalars()
@@ -149,7 +147,7 @@ async def cleanup_demo_accounts(db: AsyncSession) -> int:
     remaining = (
         await db.execute(select(func.count(User.id)).where(User.is_demo.is_(True), User.created_at >= cutoff))
     ).scalar_one()
-    overflow = remaining - settings.DEMO_MAX_ACCOUNTS + 1  # +1 makes room for the account being created
+    overflow = remaining - settings.DEMO_MAX_ACCOUNTS + (1 if making_room else 0)
     if overflow > 0:
         expired += list(
             (
@@ -163,6 +161,25 @@ async def cleanup_demo_accounts(db: AsyncSession) -> int:
         )
     await delete_users_and_data(db, expired)
     return len(expired)
+
+
+async def demo_cleanup_loop(interval_seconds: float) -> None:
+    """Expire demo accounts on a schedule, so they end after DEMO_ACCOUNT_TTL_HOURS even if
+    nobody starts a new demo. Deleting the user also invalidates its access tokens."""
+    from ..db.session import async_session_factory
+
+    while True:
+        try:
+            async with async_session_factory() as db:
+                removed = await cleanup_demo_accounts(db, making_room=False)
+                await db.commit()
+            if removed:
+                logger.info("Removed %d expired demo accounts", removed)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Demo account cleanup failed; retrying next cycle")
+        await asyncio.sleep(interval_seconds)
 
 
 async def create_demo_account(db: AsyncSession) -> User:
