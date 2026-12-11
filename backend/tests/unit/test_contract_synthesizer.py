@@ -124,6 +124,11 @@ def test_synthesis_is_bounded_for_hostile_specs() -> None:
 
     assert len(sample_value({"type": "string", "minLength": 10**9})) == MAX_STRING_LENGTH
     assert len(sample_value({"type": "array", "minItems": 10**9, "items": {"type": "integer"}})) == MAX_ARRAY_ITEMS
+    # Nested arrays that each demand many items can't multiply into a huge payload.
+    wide: dict = {"type": "integer"}
+    for _ in range(6):
+        wide = {"type": "array", "minItems": 40, "items": wide}
+    assert len(json.dumps(sample_value(wide))) < 10_000
     nested = {"type": "array", "minItems": 10**6, "items": {"type": "array", "minItems": 10**6, "items": {"type": "string", "minLength": 10**6}}}
     value = sample_value(nested)
     assert len(json.dumps(value)) < 10_000
@@ -207,3 +212,33 @@ def test_schema_violations_keep_sibling_constraints_and_check_every_item() -> No
     late_bad = [{"price": 1.0}] * 80 + [{"price": "1.0"}]
     assert any("[80]" in p for p in schema_violations(late_bad, items))
     assert len(schema_violations([{"price": "x"}] * 1000, items)) == 5
+
+
+def test_array_samples_respect_min_and_max_items() -> None:
+    from app.llm.contract_synthesizer import sample_value, sample_value_checked
+
+    ints = {"type": "integer"}
+    assert sample_value({"type": "array", "maxItems": 0, "items": ints}) == []
+    assert len(sample_value({"type": "array", "minItems": 5, "items": ints})) == 5
+    assert len(sample_value({"type": "array", "minItems": 2, "maxItems": 2, "items": ints})) == 2
+    assert len(sample_value({"type": "array", "items": ints})) == 1
+    assert sample_value_checked({"type": "array", "minItems": 5, "items": ints})[1] is True
+    assert sample_value_checked({"type": "array", "minItems": 10**9, "items": ints})[1] is False
+
+
+def test_positive_case_flagged_when_min_items_cannot_be_met() -> None:
+    contract = {
+        "method": "POST", "path": "/batches", "auth_required": False,
+        "declared_responses": {"201": {}, "422": {}},
+        "request_body_schema": {"type": "object", "required": ["rows"], "properties": {
+            "rows": {"type": "array", "minItems": 10**6, "items": {"type": "integer"}}}},
+        "parameters": [],
+    }
+    positive = next(c for c in synthesize_test_cases(contract, ALL) if c["category"] == "positive")
+    assert positive["requires_review"] is True
+
+
+def test_only_requested_categories_are_returned() -> None:
+    # POST /users is public, so no security test applies; nothing else may stand in for it.
+    assert synthesize_test_cases(_contract("POST", "/users"), ["security"]) == []
+    assert {c["category"] for c in synthesize_test_cases(_contract("POST", "/orders"), ["security"])} == {"security"}

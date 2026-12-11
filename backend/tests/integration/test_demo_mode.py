@@ -96,6 +96,7 @@ def test_expired_and_excess_demo_accounts_are_removed(client: TestClient, demo_o
     assert client.get(f"{API}/projects").status_code == 200
 
     monkeypatch.setattr(settings, "DEMO_MAX_ACCOUNTS", 2)
+    monkeypatch.setattr(demo_service, "DEMO_SEED_GRACE", timedelta(0))
     for _ in range(3):
         _start_demo(client)
     users, _, _ = asyncio.run(_counts())
@@ -131,6 +132,7 @@ def test_demo_target_token_only_for_bundled_target(monkeypatch: pytest.MonkeyPat
 
 def test_periodic_cleanup_keeps_accounts_within_the_cap(client: TestClient, demo_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "DEMO_MAX_ACCOUNTS", 2)
+    monkeypatch.setattr(demo_service, "DEMO_SEED_GRACE", timedelta(0))
     for _ in range(2):
         _start_demo(client)
 
@@ -153,7 +155,12 @@ def test_demo_agent_stays_inside_the_sample_api(monkeypatch: pytest.MonkeyPatch)
 
     check("http://127.0.0.1:8000/sample-api/orders")
     check("http://127.0.0.1:8000/sample-api/users/1")
+    check("http://127.0.0.1:8000/sample-api/administrators")  # only the admin section itself is off limits
     for url in (
+        "http://127.0.0.1:8000/sample-api/%61dmin/defects",     # percent-encoded
+        "http://127.0.0.1:8000/sample-api/%2561dmin/defects",   # double-encoded
+        "http://127.0.0.1:8000/sample-api//admin/defects",
+        "http://127.0.0.1:8000/sample-api/Admin/defects",
         "http://127.0.0.1:8000/sample-api/admin/defects",       # demo target's admin controls
         "http://127.0.0.1:8000/sample-api/admin",
         "http://127.0.0.1:8000/sample-api/../api/v1/projects",  # escapes the base path
@@ -168,3 +175,68 @@ def test_demo_agent_stays_inside_the_sample_api(monkeypatch: pytest.MonkeyPatch)
     check("http://127.0.0.1:8000/api/v1/projects")  # self-hosted installs may target anything allowed
     with pytest.raises(ValueError):
         check("http://127.0.0.1:8000/x/../y")
+
+
+def test_new_accounts_are_not_evicted_while_seeding(client: TestClient, demo_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DEMO_MAX_ACCOUNTS", 2)
+    first, second = _start_demo(client), _start_demo(client)
+    busy = client.post(f"{API}/auth/demo", headers={"Authorization": ""})
+    assert busy.status_code == 503 and busy.headers["retry-after"] == "300"
+
+    async def _ids() -> set:
+        async with test_session_factory() as s:
+            return set((await s.execute(select(User.id).where(User.is_demo.is_(True)))).scalars())
+
+    assert asyncio.run(_ids()) == {first["user"]["id"], second["user"]["id"]}
+
+
+def test_concurrent_demo_signups_respect_the_cap(client: TestClient, demo_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "DEMO_MAX_ACCOUNTS", 3)
+    monkeypatch.setattr(demo_service, "_admission_lock", asyncio.Lock())  # fresh lock for this event loop
+
+    async def _slow_seed(db, user) -> None:  # yields, so sign-ups really interleave
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(demo_service, "seed_showcase_project", _slow_seed)
+
+    async def _one() -> bool:
+        async with test_session_factory() as s:
+            try:
+                await demo_service.create_demo_account(s)
+                return True
+            except demo_service.DemoCapacityError:
+                return False
+
+    async def _burst() -> tuple:
+        results = await asyncio.gather(*(_one() for _ in range(6)))
+        async with test_session_factory() as s:
+            users = (await s.execute(select(func.count(User.id)).where(User.is_demo.is_(True)))).scalar_one()
+        return results, users
+
+    results, users = asyncio.run(_burst())
+    assert results.count(True) == 3 and users == 3
+
+
+def test_demo_session_lasts_as_long_as_the_account(client: TestClient, demo_on: None) -> None:
+    import jwt
+
+    data = _start_demo(client)
+    assert data["expires_in"] == settings.DEMO_ACCOUNT_TTL_HOURS * 3600
+    claims = jwt.decode(data["access_token"], options={"verify_signature": False})
+    assert claims["exp"] - claims["iat"] == settings.DEMO_ACCOUNT_TTL_HOURS * 3600
+
+
+def test_failed_seeding_frees_the_slot(client: TestClient, demo_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _broken_seed(db, user) -> None:
+        raise RuntimeError("seeding failed")
+
+    monkeypatch.setattr(demo_service, "seed_showcase_project", _broken_seed)
+
+    async def _attempt() -> int:
+        async with test_session_factory() as s:
+            with pytest.raises(RuntimeError):
+                await demo_service.create_demo_account(s)
+        async with test_session_factory() as s:
+            return (await s.execute(select(func.count(User.id)).where(User.is_demo.is_(True)))).scalar_one()
+
+    assert asyncio.run(_attempt()) == 0

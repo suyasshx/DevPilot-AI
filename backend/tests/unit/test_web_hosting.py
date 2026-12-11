@@ -88,6 +88,16 @@ def test_mounted_sample_api_is_loopback_only() -> None:
     local = TestClient(host, client=("127.0.0.1", 50000))
     assert local.get("/sample-api/admin/defects").json() == {"secret": True}
 
+    # With admin blocked, not even this machine (the QA agent) reaches it, however it's spelled.
+    guarded = FastAPI()
+    guarded.get("/sample-api/admin/defects")(admin)
+    guarded.get("/sample-api/products")(other)
+    guarded.add_middleware(LoopbackOnlyMiddleware, prefix="/sample-api", blocked=("/admin",))
+    agent = TestClient(guarded, client=("127.0.0.1", 50000))
+    assert agent.get("/sample-api/products").json() == {"ok": True}
+    for path in ("/sample-api/admin/defects", "/sample-api/%61dmin/defects", "/sample-api//admin/defects", "/sample-api/ADMIN/defects"):
+        assert agent.get(path).status_code == 404, path
+
 
 def test_old_development_database_gets_new_columns(tmp_path: Path) -> None:
     """A local SQLite DB created before a column existed is upgraded on startup."""

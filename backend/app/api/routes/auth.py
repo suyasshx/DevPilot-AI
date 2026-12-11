@@ -36,7 +36,7 @@ from ...schemas.auth import (
     UserResponse,
     VerifyEmailRequest,
 )
-from ...services.demo_service import create_demo_account
+from ...services.demo_service import DemoCapacityError, create_demo_account
 from ..dependencies import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -67,10 +67,11 @@ def _as_aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def _token_response(user: User) -> TokenResponse:
+def _token_response(user: User, expires_minutes: int | None = None) -> TokenResponse:
+    minutes = expires_minutes or settings.ACCESS_TOKEN_EXPIRE_MINUTES
     return TokenResponse(
-        access_token=create_access_token(subject=user.id, token_version=user.token_version),
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        access_token=create_access_token(subject=user.id, token_version=user.token_version, expires_minutes=minutes),
+        expires_in=minutes * 60,
         user=UserResponse.model_validate(user),
     )
 
@@ -200,8 +201,17 @@ async def start_demo(db: AsyncSession = Depends(get_db)) -> TokenResponse:
     """Create a throwaway demo account with a showcase project (only when DEMO_MODE is on)."""
     if not settings.DEMO_MODE:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
-    user = await create_demo_account(db)
-    return _token_response(user)
+    try:
+        user = await create_demo_account(db)
+    except DemoCapacityError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The demo is busy right now. Please try again in a few minutes.",
+            headers={"Retry-After": "300"},
+        )
+    # A demo session lasts as long as its account (deleted after DEMO_ACCOUNT_TTL_HOURS,
+    # which also invalidates this token). There is no password to sign back in with.
+    return _token_response(user, expires_minutes=settings.DEMO_ACCOUNT_TTL_HOURS * 60)
 
 
 def _reject_demo(user: User) -> None:

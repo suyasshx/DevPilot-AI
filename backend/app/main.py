@@ -115,7 +115,7 @@ if settings.DEMO_MOUNT_SAMPLE_API:
     _sample_app, _sample_db = load_sample_api(_sample_dir)
     app.mount(SAMPLE_API_MOUNT_PATH, _sample_app)
     # Only the agent on this machine may reach the demo target (its admin password is public).
-    app.add_middleware(LoopbackOnlyMiddleware, prefix=SAMPLE_API_MOUNT_PATH)
+    app.add_middleware(LoopbackOnlyMiddleware, prefix=SAMPLE_API_MOUNT_PATH, blocked=("/admin",))
 
 
 def root() -> dict:

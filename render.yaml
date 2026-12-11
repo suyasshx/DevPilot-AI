@@ -21,8 +21,8 @@ services:
         value: production
       - key: SECRET_KEY
         generateValue: true
-      - key: SAMPLE_API_JWT_SECRET
-        generateValue: true
+      # SAMPLE_API_JWT_SECRET is left unset on purpose: the sample API keeps its users in
+      # memory, so a fresh signing key on every start stops old tokens matching new users.
       - key: DATABASE_URL
         value: sqlite+aiosqlite:////tmp/devpilot.db
       - key: AUTO_CREATE_TABLES

@@ -22,6 +22,8 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .core.urls import is_under
+
 logger = logging.getLogger(__name__)
 
 SAMPLE_API_MOUNT_PATH = "/sample-api"
@@ -74,18 +76,20 @@ class LoopbackOnlyMiddleware:
     The mounted sample API is a deliberately buggy demo target whose admin credentials are
     public. Only the QA agent (which calls it over loopback) may reach it; for anyone else
     it doesn't exist (404). Uses the real TCP peer address, never forwarding headers.
+    Paths under `blocked` (relative to the prefix) are hidden from everyone, the agent
+    included, so a crafted spec can't drive the agent into the target's admin controls.
     """
 
-    def __init__(self, app: Any, prefix: str) -> None:
+    def __init__(self, app: Any, prefix: str, blocked: tuple = ()) -> None:
         self.app = app
         self.prefix = prefix
+        self.blocked = tuple(prefix.rstrip("/") + b for b in blocked)
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
-        if scope["type"] == "http" and (
-            scope.get("path", "") == self.prefix or scope.get("path", "").startswith(self.prefix + "/")
-        ):
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        if path and is_under(path, self.prefix):
             client = scope.get("client")
-            if not client or client[0] not in _LOOPBACK:
+            if not client or client[0] not in _LOOPBACK or any(is_under(path, b) for b in self.blocked):
                 body = b'{"detail":"Not Found"}'
                 await send({
                     "type": "http.response.start",

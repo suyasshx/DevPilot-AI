@@ -30,7 +30,8 @@ NO_AUTH_HEADER = {"Authorization": ""}  # empty value: the executor won't inject
 
 # Specs are user-uploaded, so synthesized values are bounded no matter what the schema says.
 MAX_STRING_LENGTH = 256
-MAX_ARRAY_ITEMS = 3
+MAX_ARRAY_ITEMS = 3          # default array length (more only when minItems demands it)
+MAX_SAMPLE_NODES = 5_000     # total JSON values in one synthesized payload
 MAX_OBJECT_PROPERTIES = 50
 MAX_DEPTH = 6
 
@@ -72,12 +73,45 @@ def _clamp_number(value: float, schema: Dict[str, Any]) -> float:
     return value
 
 
-def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "", _depth: int = 0) -> Any:
+def _node_count(value: Any) -> int:
+    """JSON values in `value` once serialized. Shared sub-objects are counted per use,
+    but each is measured only once, so this stays cheap however much they repeat."""
+    memo: Dict[int, int] = {}
+
+    def count(v: Any) -> int:
+        if not isinstance(v, (list, dict)):
+            return 1
+        if id(v) not in memo:
+            children = v if isinstance(v, list) else v.values()
+            memo[id(v)] = 1 + sum(count(c) for c in children)
+        return memo[id(v)]
+
+    return count(value)
+
+
+def sample_value_checked(schema: Dict[str, Any], name: str = "", unique: str = "") -> Tuple[Any, bool]:
+    """Like sample_value, and also says whether every minItems could be honoured.
+
+    Arrays get as many items as minItems requires. If that would make the payload larger
+    than MAX_SAMPLE_NODES (a hostile or very demanding spec), arrays fall back to at most
+    MAX_ARRAY_ITEMS items and the result is reported as incomplete.
+    """
+    value = _sample(schema, name, unique, 0, True)
+    if _node_count(value) <= MAX_SAMPLE_NODES:
+        return value, True
+    return _sample(schema, name, unique, 0, False), False
+
+
+def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "") -> Any:
     """Build a valid value for a schema, preferring the contract's own examples.
 
-    Sizes are capped (strings, arrays, object width, nesting depth) because the schema
-    comes from an uploaded spec and must not be able to exhaust memory.
+    Sizes are capped (strings, arrays, object width, nesting depth, total payload) because
+    the schema comes from an uploaded spec and must not be able to exhaust memory.
     """
+    return sample_value_checked(schema, name, unique)[0]
+
+
+def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_min_items: bool) -> Any:
     schema = _non_null(schema or {})
     if _depth > MAX_DEPTH:
         return None
@@ -120,8 +154,16 @@ def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "", _dept
     if kind == "boolean":
         return True
     if kind == "array":
-        item = sample_value(schema.get("items", {}), name, unique, _depth + 1)
-        count = min(max(1, _as_int(schema.get("minItems"), 1)), MAX_ARRAY_ITEMS)
+        min_items = max(0, _as_int(schema.get("minItems"), 0))
+        count = max(1, min_items) if honor_min_items else min(max(1, min_items), MAX_ARRAY_ITEMS)
+        if "maxItems" in schema:
+            count = min(count, max(0, _as_int(schema.get("maxItems"), count)))
+        if count == 0:
+            return []
+        if count > MAX_SAMPLE_NODES:
+            # Can never fit the payload budget; signal the caller to fall back.
+            return [None] * (MAX_SAMPLE_NODES + 1)
+        item = _sample(schema.get("items", {}), name, unique, _depth + 1, honor_min_items)
         return [item for _ in range(count)]
     if kind == "object" or "properties" in schema:
         props = schema.get("properties", {})
@@ -130,7 +172,7 @@ def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "", _dept
         for prop, prop_schema in list(props.items())[:MAX_OBJECT_PROPERTIES]:
             ps = _non_null(prop_schema)
             if prop in required or any(k in ps for k in ("examples", "example", "default")):
-                result[prop] = sample_value(prop_schema, prop, unique, _depth + 1)
+                result[prop] = _sample(prop_schema, prop, unique, _depth + 1, honor_min_items)
         return result
     return "sample"
 
@@ -295,7 +337,7 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
     validation_code = _validation_code(contract)
     body_schema = _body_schema(contract)
     is_write = method in ("POST", "PUT", "PATCH")
-    valid_body = sample_value(body_schema, unique=unique) if (is_write and body_schema) else {}
+    valid_body, body_complete = sample_value_checked(body_schema, unique=unique) if (is_write and body_schema) else ({}, True)
     path_params = {p["name"]: sample_value(p.get("schema", {}), p["name"]) for p in _params(contract, "path")}
     query_params = {
         p["name"]: sample_value(p.get("schema", {}), p["name"])
@@ -419,6 +461,14 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
             success_code, body=smoke_body, checks=schema_check,
             refs=[b["id"] for b in known_bugs][:3] or ["OpenAPI contract"], priority="medium")
 
+    if not body_complete:
+        # The contract demands more array items than we generate; a reviewer should confirm.
+        for case in cases:
+            if case["category"] == "positive":
+                case["requires_review"] = True
+                case["description"] += " Arrays were shortened to keep the payload small, so check minItems."
+
+    # Only the requested categories, even if that leaves nothing (e.g. no security tests
+    # apply to a public endpoint): never substitute a test the caller didn't ask for.
     wanted = set(categories or [])
-    selected = [c for c in cases if not wanted or c["category"] in wanted]
-    return selected or cases[:1]
+    return [c for c in cases if not wanted or c["category"] in wanted]

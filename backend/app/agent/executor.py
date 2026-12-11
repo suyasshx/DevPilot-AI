@@ -12,7 +12,7 @@ import httpx
 
 from ..schemas.test_case import GeneratedTestCaseItem
 from ..core.config import settings
-from ..core.urls import has_dot_segments, relative_to_target
+from ..core.urls import has_dot_segments, is_under, relative_to_target
 
 
 _SENSITIVE_HEADER_MARKERS = ("auth", "cookie", "token", "secret", "password", "api-key", "apikey", "x-api", "session")
@@ -138,7 +138,7 @@ class TestHarnessExecutor:
             relative = relative_to_target(url, settings.DEMO_TARGET_BASE_URL)
             if relative is None:
                 raise ValueError("Security violation: in the demo, tests can only target the bundled sample API.")
-            if relative.rstrip("/") == "/admin" or relative.startswith("/admin/"):
+            if is_under(relative, "/admin"):
                 raise ValueError("Security violation: the demo target's admin routes can't be tested.")
 
     async def execute_test(

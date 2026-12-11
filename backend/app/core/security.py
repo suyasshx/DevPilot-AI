@@ -49,7 +49,12 @@ def burn_password_check() -> None:
     bcrypt.checkpw(b"devpilot-timing-equaliser-x", _DUMMY_HASH)
 
 
-def create_access_token(subject: str, token_version: int = 0, extra_claims: Dict[str, Any] | None = None) -> str:
+def create_access_token(
+    subject: str,
+    token_version: int = 0,
+    extra_claims: Dict[str, Any] | None = None,
+    expires_minutes: int | None = None,
+) -> str:
     """Create a signed, expiring JWT access token for a user id.
 
     `token_version` must match the user's current version for the token to be accepted.
@@ -60,7 +65,7 @@ def create_access_token(subject: str, token_version: int = 0, extra_claims: Dict
         "ver": token_version,
         "iat": now,
         "nbf": now,
-        "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        "exp": now + timedelta(minutes=expires_minutes or settings.ACCESS_TOKEN_EXPIRE_MINUTES),
         "jti": uuid.uuid4().hex,
         "type": "access",
     }

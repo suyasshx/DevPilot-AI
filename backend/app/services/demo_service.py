@@ -135,12 +135,25 @@ async def delete_users_and_data(db: AsyncSession, user_ids: List[str]) -> None:
     await db.execute(delete(User).where(User.id.in_(user_ids)))
 
 
+# One admission at a time, so concurrent sign-ups can't overshoot DEMO_MAX_ACCOUNTS. The
+# periodic cleanup takes the same lock. (The demo runs as a single process.)
+_admission_lock = asyncio.Lock()
+# A new account is never evicted to make room while its showcase project may still be seeding.
+DEMO_SEED_GRACE = timedelta(minutes=5)
+
+
+class DemoCapacityError(Exception):
+    """Every demo slot is taken by accounts too new to evict."""
+
+
 async def cleanup_demo_accounts(db: AsyncSession, making_room: bool = True) -> int:
     """Remove expired demo accounts, and the oldest ones beyond DEMO_MAX_ACCOUNTS.
 
-    `making_room` keeps one slot free for an account about to be created.
+    `making_room` keeps one slot free for an account about to be created. Accounts younger
+    than DEMO_SEED_GRACE are never evicted for space (they may still be seeding).
     """
-    cutoff = utc_now() - timedelta(hours=settings.DEMO_ACCOUNT_TTL_HOURS)
+    now = utc_now()
+    cutoff = now - timedelta(hours=settings.DEMO_ACCOUNT_TTL_HOURS)
     expired = list(
         (await db.execute(select(User.id).where(User.is_demo.is_(True), User.created_at < cutoff))).scalars()
     )
@@ -153,7 +166,7 @@ async def cleanup_demo_accounts(db: AsyncSession, making_room: bool = True) -> i
             (
                 await db.execute(
                     select(User.id)
-                    .where(User.is_demo.is_(True), User.created_at >= cutoff)
+                    .where(User.is_demo.is_(True), User.created_at >= cutoff, User.created_at < now - DEMO_SEED_GRACE)
                     .order_by(User.created_at.asc())
                     .limit(overflow)
                 )
@@ -170,7 +183,7 @@ async def demo_cleanup_loop(interval_seconds: float) -> None:
 
     while True:
         try:
-            async with async_session_factory() as db:
+            async with _admission_lock, async_session_factory() as db:
                 removed = await cleanup_demo_accounts(db, making_room=False)
                 await db.commit()
             if removed:
@@ -183,28 +196,45 @@ async def demo_cleanup_loop(interval_seconds: float) -> None:
 
 
 async def create_demo_account(db: AsyncSession) -> User:
-    """Create a throwaway demo user with a seeded showcase project."""
-    removed = await cleanup_demo_accounts(db)
-    if removed:
-        logger.info("Removed %d expired demo accounts", removed)
+    """Create a throwaway demo user with a seeded showcase project.
 
-    suffix = secrets.token_hex(5)
-    user = User(
-        email=f"demo-{suffix}@demo.invalid",
-        username=f"demo_{suffix}",
-        # Not a bcrypt hash, so no password can ever match: demo accounts are only entered
-        # through the demo button.
-        password_hash="!demo-account-no-password",
-        is_active=True,
-        is_admin=False,
-        email_verified=True,
-        is_demo=True,
-        token_version=0,
-    )
-    db.add(user)
-    await db.flush()
-    await seed_showcase_project(db, user)
-    await db.commit()
+    Raises DemoCapacityError when all DEMO_MAX_ACCOUNTS slots are held by brand-new accounts.
+    """
+    async with _admission_lock:
+        removed = await cleanup_demo_accounts(db)
+        if removed:
+            logger.info("Removed %d expired demo accounts", removed)
+        active = (await db.execute(select(func.count(User.id)).where(User.is_demo.is_(True)))).scalar_one()
+        if active >= settings.DEMO_MAX_ACCOUNTS:
+            await db.commit()  # keep the expired-account cleanup
+            raise DemoCapacityError()
+
+        suffix = secrets.token_hex(5)
+        user = User(
+            email=f"demo-{suffix}@demo.invalid",
+            username=f"demo_{suffix}",
+            # Not a bcrypt hash, so no password can ever match: demo accounts are only entered
+            # through the demo button.
+            password_hash="!demo-account-no-password",
+            is_active=True,
+            is_admin=False,
+            email_verified=True,
+            is_demo=True,
+            token_version=0,
+        )
+        db.add(user)
+        await db.commit()  # the account now holds its slot
+        user_id = user.id
+
+    try:
+        await seed_showcase_project(db, user)
+        await db.commit()
+    except Exception:
+        # Don't leave a half-seeded account holding a slot.
+        await db.rollback()
+        await delete_users_and_data(db, [user_id])
+        await db.commit()
+        raise
     await db.refresh(user)
     return user
 
