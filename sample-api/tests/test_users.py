@@ -96,3 +96,15 @@ def test_get_user_by_id_invalid_type(client: httpx.Client, user_auth_headers: Di
     """Test path parameter type validation when non-integer is passed."""
     response = client.get("/users/not_an_integer", headers=user_auth_headers)
     assert response.status_code == 422
+
+
+def test_user_ids_are_never_reused_after_reset(client: httpx.Client) -> None:
+    """A token for a user removed by a reset must not match a newer user with the same ID."""
+    from app.database import db
+
+    payload = {"username": "first_user", "email": "first@example.com", "password": "ValidPass123!", "role": "user"}
+    first_id = client.post("/users", json=payload).json()["id"]
+    db.reset()
+    payload = {"username": "second_user", "email": "second@example.com", "password": "ValidPass123!", "role": "user"}
+    second_id = client.post("/users", json=payload).json()["id"]
+    assert second_id > first_id

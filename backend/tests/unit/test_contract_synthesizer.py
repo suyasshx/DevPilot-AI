@@ -105,3 +105,43 @@ def test_prompt_without_contract_falls_back() -> None:
     assert extract_contract("HTTP Method: POST\nPath: /x") is None
     assert extract_contract("```json\n{not json}\n```") is None
     assert json.dumps(synthesize_test_cases({"method": "GET", "path": "/", "declared_responses": {"200": {}}}, ALL))
+
+
+def test_synthesis_is_bounded_for_hostile_specs() -> None:
+    """Uploaded specs can't make the generator allocate huge strings or arrays."""
+    from app.llm.contract_synthesizer import MAX_ARRAY_ITEMS, MAX_STRING_LENGTH, sample_value
+
+    assert len(sample_value({"type": "string", "minLength": 10**9})) == MAX_STRING_LENGTH
+    assert len(sample_value({"type": "array", "minItems": 10**9, "items": {"type": "integer"}})) == MAX_ARRAY_ITEMS
+    nested = {"type": "array", "minItems": 10**6, "items": {"type": "array", "minItems": 10**6, "items": {"type": "string", "minLength": 10**6}}}
+    value = sample_value(nested)
+    assert len(json.dumps(value)) < 10_000
+    deep: dict = {"type": "string"}
+    for _ in range(50):
+        deep = {"type": "object", "required": ["x"], "properties": {"x": deep}}
+    assert len(json.dumps(sample_value(deep))) < 1_000
+    assert sample_value({"type": "string", "minLength": "junk"}) is not None
+
+
+def test_numeric_synthesis_respects_limits() -> None:
+    from app.llm.contract_synthesizer import sample_value
+
+    assert sample_value({"type": "integer", "maximum": 0}) == 0
+    assert sample_value({"type": "number", "maximum": 0.5}) == 0.5
+    assert sample_value({"type": "integer", "minimum": -10, "maximum": -5}) == -5
+    assert sample_value({"type": "integer", "minimum": 3}) == 3
+
+
+def test_schema_violations_nullable_list_types_and_one_of() -> None:
+    nullable = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    assert schema_violations(None, nullable) == []
+    assert schema_violations("x", nullable) == []
+    assert schema_violations(5, nullable)  # a number is neither string nor null
+    assert schema_violations(5, {"type": "null"})
+    assert schema_violations("x", {"type": ["string", "null"]}) == []
+    assert schema_violations(None, {"type": ["string", "null"]}) == []
+    assert schema_violations(5, {"type": ["string", "null"]})
+    assert schema_violations(None, {"type": "string", "nullable": True}) == []
+    # oneOf: exactly one branch must match (1 is both an integer and a number).
+    assert schema_violations(1, {"oneOf": [{"type": "integer"}, {"type": "number"}]})
+    assert schema_violations(1.5, {"oneOf": [{"type": "integer"}, {"type": "number"}]}) == []

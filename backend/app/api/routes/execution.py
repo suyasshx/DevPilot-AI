@@ -23,6 +23,7 @@ from ...schemas.execution import (
 )
 from ...services.execution_service import ExecutionService
 from ...services.telemetry_broadcaster import telemetry_broadcaster
+from ...services.demo_service import demo_target_token_for_url
 from ..dependencies import get_project_or_404
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,13 @@ async def rerun_test_run(
     When failed_only is True, selectively re-executes tests that failed or produced errors,
     producing a new tracked TestRun with parent lineage.
     """
+    # Demo mode: reruns against the bundled sample API sign in automatically, like first runs.
+    source_run = await _get_run_or_404(db, project_id, run_id)
+    demo_token = await demo_target_token_for_url(
+        request.target_base_url or source_run.target_base_url, request.auth_token_override
+    )
+    if demo_token:
+        request = request.model_copy(update={"auth_token_override": demo_token})
     try:
         new_run = await ExecutionService.rerun_run(
             db=db,

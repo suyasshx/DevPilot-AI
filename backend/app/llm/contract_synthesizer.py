@@ -29,6 +29,12 @@ _COUNT_LIKE = re.compile(r"(quantity|qty|count|amount|units)", re.IGNORECASE)
 _LOGIN_LIKE = re.compile(r"(login|signin|sign-in|token)", re.IGNORECASE)
 NO_AUTH_HEADER = {"Authorization": ""}  # empty value: the executor won't inject a token
 
+# Specs are user-uploaded, so synthesized values are bounded no matter what the schema says.
+MAX_STRING_LENGTH = 256
+MAX_ARRAY_ITEMS = 3
+MAX_OBJECT_PROPERTIES = 50
+MAX_DEPTH = 6
+
 
 def extract_contract(prompt: str) -> Optional[Dict[str, Any]]:
     """Return the endpoint contract JSON embedded in the generation prompt, if any."""
@@ -57,9 +63,25 @@ def _non_null(schema: Dict[str, Any]) -> Dict[str, Any]:
     return schema
 
 
-def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "") -> Any:
-    """Build a valid value for a schema, preferring the contract's own examples."""
+def _clamp_number(value: float, schema: Dict[str, Any]) -> float:
+    """Keep a synthesized number inside the schema's documented minimum/maximum."""
+    minimum, maximum = schema.get("minimum"), schema.get("maximum")
+    if isinstance(maximum, (int, float)) and value > maximum:
+        value = maximum
+    if isinstance(minimum, (int, float)) and value < minimum:
+        value = minimum
+    return value
+
+
+def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "", _depth: int = 0) -> Any:
+    """Build a valid value for a schema, preferring the contract's own examples.
+
+    Sizes are capped (strings, arrays, object width, nesting depth) because the schema
+    comes from an uploaded spec and must not be able to exhaust memory.
+    """
     schema = _non_null(schema or {})
+    if _depth > MAX_DEPTH:
+        return None
     if "examples" in schema and schema["examples"]:
         value = schema["examples"][0]
         if unique and isinstance(value, str) and name.lower() in ("email", "username", "login"):
@@ -83,32 +105,42 @@ def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "") -> An
         if "password" in name.lower():
             return "ValidPass123!"
         base = f"sample {name or 'text'}"
-        min_len = int(schema.get("minLength", 0))
+        min_len = min(_as_int(schema.get("minLength"), 0), MAX_STRING_LENGTH)
         if len(base) < min_len:
             base = base + "x" * (min_len - len(base))
-        max_len = schema.get("maxLength")
-        return base[: int(max_len)] if max_len else base
+        max_len = _as_int(schema.get("maxLength"), MAX_STRING_LENGTH)
+        return base[: max(0, min(max_len, MAX_STRING_LENGTH))]
     if kind == "integer":
         minimum = schema.get("minimum")
-        return int(minimum) if minimum is not None and minimum > 0 else 1
+        value = int(minimum) if isinstance(minimum, (int, float)) and minimum > 0 else 1
+        return int(_clamp_number(value, schema))
     if kind == "number":
         minimum = schema.get("minimum")
-        return float(max(minimum or 0, 1))
+        value = float(minimum) if isinstance(minimum, (int, float)) and minimum > 0 else 1.0
+        return float(_clamp_number(value, schema))
     if kind == "boolean":
         return True
     if kind == "array":
-        item = sample_value(schema.get("items", {}), name, unique)
-        return [item for _ in range(max(1, int(schema.get("minItems", 1))))]
+        item = sample_value(schema.get("items", {}), name, unique, _depth + 1)
+        count = min(max(1, _as_int(schema.get("minItems"), 1)), MAX_ARRAY_ITEMS)
+        return [item for _ in range(count)]
     if kind == "object" or "properties" in schema:
         props = schema.get("properties", {})
         required = set(schema.get("required", []))
         result = {}
-        for prop, prop_schema in props.items():
+        for prop, prop_schema in list(props.items())[:MAX_OBJECT_PROPERTIES]:
             ps = _non_null(prop_schema)
             if prop in required or any(k in ps for k in ("examples", "example", "default")):
-                result[prop] = sample_value(prop_schema, prop, unique)
+                result[prop] = sample_value(prop_schema, prop, unique, _depth + 1)
         return result
     return "sample"
+
+
+def _as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _uniquify(value: str, name: str, unique: str) -> str:

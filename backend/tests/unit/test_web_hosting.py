@@ -62,3 +62,58 @@ def test_sample_api_mounts_under_its_own_package_name(monkeypatch: pytest.Monkey
     import app.main  # noqa: F401
     assert "devpilot_sample_api" in __import__("sys").modules
     assert hasattr(db, "reset") and db.products
+
+
+def test_mounted_sample_api_is_loopback_only() -> None:
+    """The demo target (public admin password) must not be reachable from the internet."""
+    from app.web import LoopbackOnlyMiddleware
+
+    host = FastAPI()
+
+    @host.get("/sample-api/admin/defects")
+    def admin() -> dict:
+        return {"secret": True}
+
+    @host.get("/sample-apix")
+    def other() -> dict:
+        return {"ok": True}
+
+    host.add_middleware(LoopbackOnlyMiddleware, prefix="/sample-api")
+    remote = TestClient(host, client=("203.0.113.7", 50000))
+    assert remote.get("/sample-api/admin/defects").status_code == 404
+    assert remote.get("/sample-api").status_code == 404
+    assert remote.get("/sample-apix").json() == {"ok": True}  # only the exact prefix is guarded
+    spoofed = remote.get("/sample-api/admin/defects", headers={"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1"})
+    assert spoofed.status_code == 404
+    local = TestClient(host, client=("127.0.0.1", 50000))
+    assert local.get("/sample-api/admin/defects").json() == {"secret": True}
+
+
+def test_old_development_database_gets_new_columns(tmp_path: Path) -> None:
+    """A local SQLite DB created before a column existed is upgraded on startup."""
+    import asyncio
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.db.session import _add_missing_columns
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'old.db'}")
+
+    async def scenario() -> list:
+        async with engine.begin() as conn:
+            await conn.execute(text(
+                "CREATE TABLE users (id VARCHAR(36) PRIMARY KEY, email VARCHAR(254) NOT NULL, "
+                "username VARCHAR(50) NOT NULL, password_hash VARCHAR(128) NOT NULL, is_active BOOLEAN NOT NULL, "
+                "is_admin BOOLEAN NOT NULL, email_verified BOOLEAN NOT NULL, token_version INTEGER NOT NULL, "
+                "created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)"
+            ))
+            await conn.execute(text(
+                "INSERT INTO users VALUES ('u1','a@b.co','alice','x',1,0,1,0,'2026-01-01','2026-01-01')"
+            ))
+            await conn.run_sync(_add_missing_columns)
+            rows = (await conn.execute(text("SELECT username, is_demo FROM users"))).all()
+        await engine.dispose()
+        return rows
+
+    assert asyncio.run(scenario()) == [("alice", 0)]

@@ -65,6 +65,38 @@ def sample_api_reset_interval() -> int:
         return 0
 
 
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+class LoopbackOnlyMiddleware:
+    """Hide a path prefix from everyone except clients on this machine.
+
+    The mounted sample API is a deliberately buggy demo target whose admin credentials are
+    public. Only the QA agent (which calls it over loopback) may reach it; for anyone else
+    it doesn't exist (404). Uses the real TCP peer address, never forwarding headers.
+    """
+
+    def __init__(self, app: Any, prefix: str) -> None:
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and (
+            scope.get("path", "") == self.prefix or scope.get("path", "").startswith(self.prefix + "/")
+        ):
+            client = scope.get("client")
+            if not client or client[0] not in _LOOPBACK:
+                body = b'{"detail":"Not Found"}'
+                await send({
+                    "type": "http.response.start",
+                    "status": 404,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+                })
+                await send({"type": "http.response.body", "body": body})
+                return
+        await self.app(scope, receive, send)
+
+
 def add_frontend_routes(app: FastAPI, dist_dir: Path) -> None:
     """Serve the built dashboard: hashed assets, real files, and index.html for client routes.
 

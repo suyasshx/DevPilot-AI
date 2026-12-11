@@ -23,6 +23,19 @@ def _is_sensitive_header(name: str) -> bool:
     return any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS)
 
 
+def _matches_type(v: Any, kind: Any) -> bool:
+    """JSON Schema type check (bool is not an integer/number; unknown types are permissive)."""
+    return {
+        "null": v is None,
+        "object": isinstance(v, dict),
+        "array": isinstance(v, list),
+        "string": isinstance(v, str),
+        "integer": isinstance(v, int) and not isinstance(v, bool),
+        "number": isinstance(v, (int, float)) and not isinstance(v, bool),
+        "boolean": isinstance(v, bool),
+    }.get(kind, True) if isinstance(kind, str) else True
+
+
 def schema_violations(value: Any, schema: Dict[str, Any], where: str = "body", limit: int = 5) -> List[str]:
     """Return up to `limit` places where a JSON value does not match a (dereferenced) JSON schema.
 
@@ -34,24 +47,24 @@ def schema_violations(value: Any, schema: Dict[str, Any], where: str = "body", l
     def walk(v: Any, s: Dict[str, Any], at: str) -> None:
         if len(problems) >= limit or not isinstance(s, dict):
             return
-        options = s.get("anyOf") or s.get("oneOf")
-        if options:
-            if not any(not schema_violations(v, o, at, 1) for o in options if isinstance(o, dict)):
-                problems.append(f"{at}: value {v!r} matches none of the allowed types")
+        if isinstance(s.get("anyOf"), list):
+            options = [o for o in s["anyOf"] if isinstance(o, dict)]
+            if not any(not schema_violations(v, o, at, 1) for o in options):
+                problems.append(f"{at}: value {str(v)[:40]!r} matches none of the allowed types")
             return
-        if v is None and (s.get("nullable") or s.get("type") == "null"):
+        if isinstance(s.get("oneOf"), list):
+            options = [o for o in s["oneOf"] if isinstance(o, dict)]
+            matches = sum(1 for o in options if not schema_violations(v, o, at, 1))
+            if matches != 1:
+                problems.append(f"{at}: value {str(v)[:40]!r} must match exactly one allowed schema (matched {matches})")
+            return
+        if v is None and s.get("nullable"):
             return
         kind = s.get("type")
-        ok = {
-            "object": isinstance(v, dict),
-            "array": isinstance(v, list),
-            "string": isinstance(v, str),
-            "integer": isinstance(v, int) and not isinstance(v, bool),
-            "number": isinstance(v, (int, float)) and not isinstance(v, bool),
-            "boolean": isinstance(v, bool),
-        }.get(kind, True)
-        if not ok:
-            problems.append(f"{at}: expected {kind}, got {type(v).__name__} ({str(v)[:40]!r})")
+        kinds = kind if isinstance(kind, list) else ([kind] if kind else [])
+        if kinds and not any(_matches_type(v, k) for k in kinds):
+            expected = "/".join(str(k) for k in kinds)
+            problems.append(f"{at}: expected {expected}, got {type(v).__name__} ({str(v)[:40]!r})")
             return
         if "enum" in s and v not in s["enum"]:
             problems.append(f"{at}: {v!r} is not one of {s['enum']}")

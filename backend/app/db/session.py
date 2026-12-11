@@ -5,7 +5,8 @@ DevPilot AI - Asynchronous Database Engine and Session Management.
 import asyncio
 import logging
 from typing import AsyncGenerator
-from sqlalchemy import text
+from sqlalchemy import inspect, text
+from sqlalchemy.schema import CreateColumn
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -55,10 +56,35 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
+def _add_missing_columns(sync_conn) -> None:
+    """Development convenience: add columns that newer models define but an older local
+    database lacks (create_all only creates missing *tables*). Only columns that can be
+    added safely (nullable or with a server default) are added; production uses Alembic.
+    """
+    inspector = inspect(sync_conn)
+    for table in Base.metadata.sorted_tables:
+        if not inspector.has_table(table.name):
+            continue
+        existing = {c["name"] for c in inspector.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            if not (column.nullable or column.server_default is not None):
+                logger.warning(
+                    "Column %s.%s is missing and can't be added automatically; recreate the "
+                    "development database or run Alembic migrations.", table.name, column.name,
+                )
+                continue
+            ddl = CreateColumn(column).compile(dialect=sync_conn.dialect)
+            sync_conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN {ddl}'))
+            logger.info("Added missing column %s.%s to the development database", table.name, column.name)
+
+
 async def init_db() -> None:
-    """Initialize database tables."""
+    """Initialize database tables (and add newly introduced columns in development)."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)
 
 
 async def check_database(timeout_seconds: float = 3.0) -> str:

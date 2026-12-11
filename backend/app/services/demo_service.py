@@ -100,13 +100,17 @@ async def demo_target_token() -> Optional[str]:
     return token
 
 
-async def demo_target_token_for(request: WorkflowExecutionRequest) -> Optional[str]:
-    """In demo mode, supply a sample-API token when the run targets it and none was given."""
-    if not settings.DEMO_MODE or request.auth_token_override:
+async def demo_target_token_for_url(target_base_url: Optional[str], auth_token_override: Optional[str]) -> Optional[str]:
+    """In demo mode, supply a sample-API token when a run targets it and none was given."""
+    if not settings.DEMO_MODE or auth_token_override or not target_base_url:
         return None
-    if not _same_target(request.target_base_url, settings.DEMO_TARGET_BASE_URL):
+    if not _same_target(target_base_url, settings.DEMO_TARGET_BASE_URL):
         return None
     return await demo_target_token()
+
+
+async def demo_target_token_for(request: WorkflowExecutionRequest) -> Optional[str]:
+    return await demo_target_token_for_url(request.target_base_url, request.auth_token_override)
 
 
 # ---------------------------------------------------------------------------
