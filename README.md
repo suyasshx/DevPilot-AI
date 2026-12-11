@@ -146,7 +146,7 @@ The whole demo runs as **one Python process**: the FastAPI backend also serves t
 2. Click **Apply**. Render runs the build command (install Python packages, build the dashboard) and then the start command (`uvicorn`).
 3. Your demo is live at `https://<service-name>.onrender.com`.
 
-Data is kept in SQLite and resets whenever the service restarts, so every visitor starts clean. Free services sleep after 15 minutes without visitors; the [`keep-demo-awake`](.github/workflows/keep-demo-awake.yml) GitHub Action visits `/healthz` every 10 minutes (set a repository variable `LIVE_DEMO_URL` if your Render URL differs from `https://devpilot-ai-omkz.onrender.com`).
+Data is kept in SQLite and resets whenever the service restarts, so every visitor starts clean. Free services sleep after 15 minutes without visitors; the [`keep-demo-awake`](.github/workflows/keep-demo-awake.yml) GitHub Action sends one request to `/healthz` every 12 minutes (set a repository variable `LIVE_DEMO_URL` if your Render URL differs from `https://devpilot-ai-omkz.onrender.com`).
 
 ### Option 2: Replay demo on GitHub Pages (free, never sleeps)
 
@@ -256,4 +256,4 @@ Navigate to `http://localhost:3000`, create an account, and sign in.
 
 ## License
 
-Distributed under the MIT License. See `LICENSE` for more information.
+Distributed under the MIT License. See [`LICENSE`](LICENSE) for more information.
