@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, LogIn, MailCheck, UserPlus } from 'lucide-react';
-import { auth, AuthUser } from '../services/api';
+import { KeyRound, LogIn, MailCheck, PlayCircle, UserPlus } from 'lucide-react';
+import { auth, AuthUser, PublicMeta } from '../services/api';
 
 interface AuthViewProps {
   onAuthenticated: (user: AuthUser) => void;
+  meta?: PublicMeta | null;
 }
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify';
@@ -47,7 +48,7 @@ const TITLES: Record<Mode, string> = {
   verify: 'Confirming your email',
 };
 
-export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
+export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => {
   const initial = useRef(readLinkFromUrl()).current;
   const [mode, setMode] = useState<Mode>(initial.mode);
   const [linkToken] = useState<string | null>(initial.token);
@@ -58,6 +59,18 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [startingDemo, setStartingDemo] = useState(false);
+
+  const startDemo = async () => {
+    setStartingDemo(true);
+    setError(null);
+    try {
+      onAuthenticated(await auth.startDemo());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the demo');
+      setStartingDemo(false);
+    }
+  };
 
   const switchMode = (next: Mode) => {
     setMode(next);
@@ -209,6 +222,30 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
           </div>
         )}
 
+        {meta?.demo_mode && mode === 'login' && (
+          <div style={{ marginBottom: '20px' }}>
+            <button
+              id="btn-try-demo"
+              type="button"
+              className="btn btn-primary"
+              onClick={startDemo}
+              disabled={startingDemo}
+              style={{ width: '100%', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+            >
+              <PlayCircle size={18} />
+              {startingDemo ? 'Preparing your demo workspace...' : 'Try the live demo (no sign-up)'}
+            </button>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '8px', textAlign: 'center' }}>
+              Opens a private, temporary workspace with a sample API that has 4 planted bugs.
+            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '18px', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+              <span style={{ flex: 1, height: '1px', background: 'var(--border-subtle)' }} />
+              or sign in
+              <span style={{ flex: 1, height: '1px', background: 'var(--border-subtle)' }} />
+            </div>
+          </div>
+        )}
+
         {mode !== 'verify' && (
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {showEmail && (
@@ -287,7 +324,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
         )}
 
         <div style={{ marginTop: '18px', fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
-          {mode === 'login' && (
+          {mode === 'login' && meta?.registration_open !== false && (
             <>
               Don&apos;t have an account?{' '}
               <button id="btn-auth-switch-mode" type="button" style={linkButtonStyle} onClick={() => switchMode('register')}>

@@ -1,0 +1,27 @@
+name: Keep live demo awake
+
+# Free Hugging Face Spaces sleep after ~48 hours without visitors. Visiting the
+# health check twice a day keeps the demo ready for anyone who opens the link.
+on:
+  schedule:
+    - cron: "17 */12 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Visit the live demo
+        env:
+          DEMO_URL: ${{ vars.DEMO_URL || 'https://suyasshx-devpilot-ai.hf.space' }}
+        run: |
+          # A sleeping Space can take a minute to start; retry while it wakes up.
+          for attempt in 1 2 3 4 5 6; do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$DEMO_URL/healthz" || true)"
+            echo "attempt ${attempt}: HTTP ${code}"
+            [ "$code" = "200" ] && exit 0
+            sleep 30
+          done
+          echo "::warning::Live demo did not answer with 200 at $DEMO_URL/healthz"

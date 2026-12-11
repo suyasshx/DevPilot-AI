@@ -5,7 +5,7 @@ DevPilot AI - User Account ORM Model.
 import uuid
 from datetime import datetime
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from ..db.base import Base, TimestampMixin
 
@@ -34,6 +34,8 @@ class User(Base, TimestampMixin):
     # Incremented on password change/reset and "sign out everywhere": every access token
     # carries the version it was issued with, so older tokens stop working immediately.
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Throwaway "Try the live demo" account (deleted automatically after a while).
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     projects: Mapped[List["Project"]] = relationship("Project", back_populates="owner")
 

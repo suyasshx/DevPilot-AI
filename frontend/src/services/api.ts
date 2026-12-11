@@ -24,7 +24,25 @@ export interface AuthUser {
   username: string;
   is_admin: boolean;
   email_verified: boolean;
+  is_demo?: boolean;
   created_at: string;
+}
+
+export interface PublicMeta {
+  demo_mode: boolean;
+  demo_target_base_url: string | null;
+  registration_open: boolean;
+}
+
+/** Public, non-sensitive server settings (demo mode, sign-up availability). */
+export async function getMeta(): Promise<PublicMeta> {
+  try {
+    const res = await fetch(`${BASE_URL}/meta`);
+    if (res.ok) return await res.json();
+  } catch {
+    /* fall through */
+  }
+  return { demo_mode: false, demo_target_base_url: null, registration_open: true };
 }
 
 export type RegisterResult = { user: AuthUser } | { pendingMessage: string };
@@ -121,6 +139,15 @@ export const auth = {
     const data: TokenResponse = await res.json();
     setToken(data.access_token);
     return { user: data.user };
+  },
+
+  /** Starts a live-demo session in a fresh, throwaway account with a showcase project. */
+  async startDemo(): Promise<AuthUser> {
+    const res = await fetch(`${BASE_URL}/auth/demo`, { method: 'POST' });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not start the demo'));
+    const data: TokenResponse = await res.json();
+    setToken(data.access_token);
+    return data.user;
   },
 
   async requestPasswordReset(email: string): Promise<string> {

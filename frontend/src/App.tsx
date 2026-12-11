@@ -8,12 +8,14 @@ import { RunsView } from './components/RunsView';
 import { ProjectModal } from './components/ProjectModal';
 import { AuthView } from './components/AuthView';
 import { AccountModal } from './components/AccountModal';
-import { api, auth, AuthUser, UNAUTHORIZED_EVENT } from './services/api';
+import { DemoBanner } from './components/DemoBanner';
+import { api, auth, AuthUser, getMeta, PublicMeta, UNAUTHORIZED_EVENT } from './services/api';
 import { Project, ApiSpecification, ApiEndpoint, KnowledgeDocument, TestRun } from './types/api';
 
 export function App() {
   // undefined = still checking the stored session, null = signed out
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
+  const [meta, setMeta] = useState<PublicMeta | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('overview');
@@ -44,6 +46,7 @@ export function App() {
 
   // Restore an existing session, and drop back to the sign-in screen whenever the API says 401.
   useEffect(() => {
+    getMeta().then(setMeta);
     // Password-reset / email-confirmation links always open the sign-in screen.
     const isAccountLink = ['/reset-password', '/verify-email'].includes(window.location.pathname);
     if (isAccountLink) {
@@ -125,7 +128,7 @@ export function App() {
   };
 
   if (user === null) {
-    return <AuthView onAuthenticated={setUser} />;
+    return <AuthView onAuthenticated={setUser} meta={meta} />;
   }
 
   if (!selectedProject) {
@@ -160,6 +163,7 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="main-content" id="main-content-viewport">
+        {user?.is_demo && <DemoBanner onNavigate={setCurrentTab} />}
         {currentTab === 'overview' && (
           <OverviewView
             project={selectedProject}
@@ -196,6 +200,7 @@ export function App() {
             selectedEndpoint={workflowEndpoint}
             onSelectEndpoint={setWorkflowEndpoint}
             onRunFinished={handleRunFinished}
+            defaultTargetBaseUrl={meta?.demo_mode ? meta.demo_target_base_url : null}
           />
         )}
 

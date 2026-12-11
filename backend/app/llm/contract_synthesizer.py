@@ -1,0 +1,330 @@
+"""
+DevPilot AI - Deterministic, contract-grounded test synthesis.
+
+Used by the offline MockLLMProvider (CI, demos, no API key). Instead of fixed templates,
+it reads the endpoint contract that the generation prompt already contains (parameters,
+request body schema, declared responses) and derives test cases from it:
+
+- positive:  a valid request built from schema examples/defaults/limits, expecting the
+             documented success code, with the success response schema asserted
+- negative:  a required body field omitted, or a malformed path parameter
+- negative:  a non-existent resource id (when 404 is documented)
+- boundary:  values just outside documented limits (min-1 / max+1), and negative
+             quantities for count-like fields (per the boundary testing guideline)
+- security:  the request without credentials when the endpoint requires auth
+- regression: re-checks tied to historical bug reports found in the RAG context
+
+Expected statuses are always taken from the contract, so a failing test points at the
+target API rather than at the generator.
+"""
+
+import json
+import re
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
+
+_CONTRACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+_BUG_ID = re.compile(r"\b(BUG-[A-Z]{2,5}-\d{2,4})\b")
+_COUNT_LIKE = re.compile(r"(quantity|qty|count|amount|units)", re.IGNORECASE)
+_LOGIN_LIKE = re.compile(r"(login|signin|sign-in|token)", re.IGNORECASE)
+NO_AUTH_HEADER = {"Authorization": ""}  # empty value: the executor won't inject a token
+
+
+def extract_contract(prompt: str) -> Optional[Dict[str, Any]]:
+    """Return the endpoint contract JSON embedded in the generation prompt, if any."""
+    for block in _CONTRACT_BLOCK.findall(prompt):
+        try:
+            data = json.loads(block)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and "path" in data and "method" in data:
+            return data
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Value synthesis from JSON Schema
+# ---------------------------------------------------------------------------
+
+def _non_null(schema: Dict[str, Any]) -> Dict[str, Any]:
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            for option in schema[key]:
+                if isinstance(option, dict) and option.get("type") != "null":
+                    merged = {k: v for k, v in schema.items() if k not in ("anyOf", "oneOf")}
+                    merged.update(option)
+                    return merged
+    return schema
+
+
+def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "") -> Any:
+    """Build a valid value for a schema, preferring the contract's own examples."""
+    schema = _non_null(schema or {})
+    if "examples" in schema and schema["examples"]:
+        value = schema["examples"][0]
+        if unique and isinstance(value, str) and name.lower() in ("email", "username", "login"):
+            return _uniquify(value, name, unique)
+        return value
+    if "example" in schema:
+        return schema["example"]
+    if "default" in schema and schema["default"] is not None:
+        return schema["default"]
+    if schema.get("enum"):
+        return schema["enum"][0]
+
+    kind = schema.get("type")
+    if kind == "string":
+        pattern = schema.get("pattern", "")
+        alternatives = re.fullmatch(r"\^\(([^()]+)\)\$", pattern)
+        if alternatives:
+            return alternatives.group(1).split("|")[0]
+        if schema.get("format") == "email" or name.lower() == "email":
+            return f"qa.{unique or 'user'}@example.com"
+        if "password" in name.lower():
+            return "ValidPass123!"
+        base = f"sample {name or 'text'}"
+        min_len = int(schema.get("minLength", 0))
+        if len(base) < min_len:
+            base = base + "x" * (min_len - len(base))
+        max_len = schema.get("maxLength")
+        return base[: int(max_len)] if max_len else base
+    if kind == "integer":
+        minimum = schema.get("minimum")
+        return int(minimum) if minimum is not None and minimum > 0 else 1
+    if kind == "number":
+        minimum = schema.get("minimum")
+        return float(max(minimum or 0, 1))
+    if kind == "boolean":
+        return True
+    if kind == "array":
+        item = sample_value(schema.get("items", {}), name, unique)
+        return [item for _ in range(max(1, int(schema.get("minItems", 1))))]
+    if kind == "object" or "properties" in schema:
+        props = schema.get("properties", {})
+        required = set(schema.get("required", []))
+        result = {}
+        for prop, prop_schema in props.items():
+            ps = _non_null(prop_schema)
+            if prop in required or any(k in ps for k in ("examples", "example", "default")):
+                result[prop] = sample_value(prop_schema, prop, unique)
+        return result
+    return "sample"
+
+
+def _uniquify(value: str, name: str, unique: str) -> str:
+    if "@" in value:
+        local, domain = value.split("@", 1)
+        return f"{local}.{unique}@{domain}"
+    return f"{value}_{unique}"[:50]
+
+
+# ---------------------------------------------------------------------------
+# Contract helpers
+# ---------------------------------------------------------------------------
+
+def _declared(contract: Dict[str, Any]) -> Dict[str, Any]:
+    return contract.get("declared_responses") or {}
+
+
+def _has(contract: Dict[str, Any], code: int) -> bool:
+    return str(code) in _declared(contract)
+
+
+def _success(contract: Dict[str, Any]) -> Tuple[int, Optional[Dict[str, Any]]]:
+    codes = sorted(int(c) for c in _declared(contract) if str(c).isdigit() and 200 <= int(c) < 300)
+    if codes:
+        entry = _declared(contract).get(str(codes[0])) or {}
+        return codes[0], entry.get("schema") if isinstance(entry, dict) else None
+    return (201 if contract["method"] == "POST" else 200), None
+
+
+def _validation_code(contract: Dict[str, Any]) -> int:
+    return 422 if _has(contract, 422) or not _has(contract, 400) else 400
+
+
+def _body_schema(contract: Dict[str, Any]) -> Dict[str, Any]:
+    body = contract.get("request_body_schema") or {}
+    if isinstance(body, dict) and "schema" in body and isinstance(body["schema"], dict):
+        return body["schema"]
+    return body if isinstance(body, dict) else {}
+
+
+def _params(contract: Dict[str, Any], location: str) -> List[Dict[str, Any]]:
+    return [p for p in contract.get("parameters") or [] if isinstance(p, dict) and p.get("in") == location]
+
+
+def _numeric_body_fields(schema: Dict[str, Any], prefix: str = "") -> List[Tuple[str, Dict[str, Any]]]:
+    """(dotted path, schema) of numeric fields, descending into objects and array items."""
+    found = []
+    for prop, prop_schema in (schema.get("properties") or {}).items():
+        ps = _non_null(prop_schema)
+        path = f"{prefix}{prop}"
+        if ps.get("type") in ("integer", "number"):
+            found.append((path, ps))
+        elif ps.get("type") == "array" and isinstance(ps.get("items"), dict):
+            found.extend(_numeric_body_fields(_non_null(ps["items"]), f"{path}[0]."))
+        elif ps.get("type") == "object":
+            found.extend(_numeric_body_fields(ps, f"{path}."))
+    return found
+
+
+def _set_path(body: Dict[str, Any], dotted: str, value: Any) -> None:
+    target: Any = body
+    parts = dotted.split(".")
+    for part in parts[:-1]:
+        if part.endswith("[0]"):
+            target = target[part[:-3]][0]
+        else:
+            target = target[part]
+    target[parts[-1]] = value
+
+
+# ---------------------------------------------------------------------------
+# Test synthesis
+# ---------------------------------------------------------------------------
+
+def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_context: str = "") -> List[Dict[str, Any]]:
+    method = str(contract.get("method", "GET")).upper()
+    path = str(contract.get("path", "/"))
+    auth_required = bool(contract.get("auth_required"))
+    unique = uuid.uuid4().hex[:8]
+
+    segments = [seg for seg in path.split("/") if seg and not seg.startswith("{")]
+    tag = re.sub(r"[^A-Za-z0-9]", "", segments[-1] if segments else "ROOT").upper()[:8] or "ROOT"
+    prefix = f"TC-{method[:3]}-{tag}"
+
+    success_code, success_schema = _success(contract)
+    validation_code = _validation_code(contract)
+    body_schema = _body_schema(contract)
+    is_write = method in ("POST", "PUT", "PATCH")
+    valid_body = sample_value(body_schema, unique=unique) if (is_write and body_schema) else {}
+    path_params = {p["name"]: sample_value(p.get("schema", {}), p["name"]) for p in _params(contract, "path")}
+    query_params = {
+        p["name"]: sample_value(p.get("schema", {}), p["name"])
+        for p in _params(contract, "query")
+        if p.get("required")
+    }
+    is_login = (not auth_required) and "password" in (body_schema.get("properties") or {}) and bool(_LOGIN_LIKE.search(path)) and _has(contract, 401)
+    bug_ids = sorted(set(_BUG_ID.findall(rag_context or "")))
+
+    cases: List[Dict[str, Any]] = []
+    counter = iter(range(1, 100))
+
+    def add(category: str, name: str, description: str, expected: int, *, body=None, params=None,
+            query=None, headers=None, checks=None, refs=None, priority="high", review=False) -> None:
+        cases.append({
+            "test_id_code": f"{prefix}-{next(counter):03d}",
+            "name": name,
+            "description": description,
+            "category": category,
+            "priority": priority,
+            "request_headers": {"Content-Type": "application/json", **(headers or {})},
+            "path_params": dict(path_params if params is None else params),
+            "query_params": dict(query_params if query is None else query),
+            "request_body": valid_body if body is None else body,
+            "expected_status": expected,
+            "expected_response_checks": checks or {},
+            "source_references": refs or ["OpenAPI contract"],
+            "requires_review": review,
+        })
+
+    schema_check = {"response_schema": success_schema} if success_schema else {}
+
+    # 1. Positive: valid request, documented success code, response schema asserted
+    if is_login:
+        add("negative", f"Reject unknown credentials on {method} {path}",
+            "Well-formed credentials for an account that does not exist must be rejected with 401.",
+            401, refs=["OpenAPI contract: 401 response"], priority="critical")
+    else:
+        add("positive", f"Valid {method} {path} returns {success_code} with a contract-compliant body",
+            f"Sends a request built from the contract's examples and limits and checks both the status "
+            f"code and the response body against the documented {success_code} schema.",
+            success_code, checks=schema_check, priority="critical",
+            refs=["OpenAPI contract: request schema", f"OpenAPI contract: {success_code} response schema"])
+
+    # 2. Negative: required body field omitted
+    required = list(body_schema.get("required") or [])
+    if is_write and required and isinstance(valid_body, dict):
+        missing = required[-1]
+        bad_body = {k: v for k, v in valid_body.items() if k != missing}
+        add("negative", f"Missing required field '{missing}' is rejected",
+            f"Omits the required '{missing}' property; the contract documents {validation_code} for invalid payloads.",
+            validation_code, body=bad_body, refs=["OpenAPI contract: required properties"])
+
+    # 3. Negative: malformed or unknown path parameter
+    int_path_params = [p for p in _params(contract, "path") if _non_null(p.get("schema", {})).get("type") == "integer"]
+    if int_path_params:
+        pname = int_path_params[0]["name"]
+        if _has(contract, 404):
+            add("negative", f"Unknown {pname} returns 404 (not a server error)",
+                f"Requests a {pname} that does not exist. The contract documents 404; anything else, "
+                f"especially a 5xx, is a defect.",
+                404, params={**path_params, pname: 999999}, refs=["OpenAPI contract: 404 response"])
+        if _has(contract, 422):
+            add("negative", f"Non-numeric {pname} is rejected with 422",
+                f"Sends a string where the contract requires an integer {pname}.",
+                422, params={**path_params, pname: "not-a-number"}, refs=["OpenAPI contract: path parameter type"])
+
+    # 4. Boundary: just outside documented limits
+    boundaries: List[Tuple[str, Dict[str, Any]]] = []
+    for p in _params(contract, "query"):
+        ps = _non_null(p.get("schema", {}))
+        if "maximum" in ps:
+            boundaries.append((f"Query '{p['name']}' above maximum ({int(ps['maximum'])}) is rejected",
+                               {"query": {**query_params, p["name"]: int(ps["maximum"]) + 1}}))
+        if "minimum" in ps:
+            boundaries.append((f"Query '{p['name']}' below minimum ({int(ps['minimum'])}) is rejected",
+                               {"query": {**query_params, p["name"]: int(ps["minimum"]) - 1}}))
+    if is_write and isinstance(valid_body, dict):
+        for dotted, fs in _numeric_body_fields(body_schema):
+            field = dotted.split(".")[-1]
+            if "minimum" in fs:
+                low = fs["minimum"] - 1
+            elif _COUNT_LIKE.search(field):
+                low = -1  # boundary guideline: always test zero and negative integers
+            else:
+                continue
+            if fs.get("type") == "integer":
+                low = int(low)
+            body = json.loads(json.dumps(valid_body))
+            try:
+                _set_path(body, dotted, low)
+            except (KeyError, IndexError, TypeError):
+                continue
+            boundaries.append((f"'{dotted}' below allowed range ({low}) is rejected", {"body": body}))
+    for name, override in boundaries[:3]:
+        add("boundary", name,
+            f"Sends a value just outside the documented range; the contract documents {validation_code}.",
+            validation_code, refs=["OpenAPI contract: field limits", "QA guideline: boundary testing rules"],
+            **override)
+
+    # 5. Security: no credentials on a protected endpoint
+    if auth_required:
+        add("security", f"{method} {path} without credentials is rejected with 401",
+            "Removes the Authorization header. A protected endpoint must answer 401; a 2xx means an authentication bypass.",
+            401, headers=NO_AUTH_HEADER, priority="critical",
+            refs=["OpenAPI contract: security requirement", "QA guideline: auth security rules"])
+
+    # 6. Regression: re-check known defects from the knowledge base, or a schema smoke test
+    if boundaries and bug_ids:
+        name, override = boundaries[0]
+        if "body" in override:
+            body = json.loads(json.dumps(override["body"]))
+            for dotted, fs in _numeric_body_fields(body_schema):
+                if _COUNT_LIKE.search(dotted.split(".")[-1]):
+                    _set_path(body, dotted, 0)
+            override = {"body": body}
+        add("regression", f"Regression guard for {', '.join(bug_ids[:2])}",
+            "Re-runs the scenario behind previously reported defects so a fix can't silently regress.",
+            validation_code, refs=bug_ids[:3], **override)
+    elif not is_login:
+        # Fresh unique values so create-style endpoints don't hit a duplicate (409) from the positive test.
+        smoke_body = sample_value(body_schema, unique=uuid.uuid4().hex[:8]) if (is_write and body_schema) else {}
+        add("regression", f"Regression smoke: {method} {path} still honours its contract",
+            "Repeats the happy path to catch contract drift between releases.",
+            success_code, body=smoke_body, checks=schema_check,
+            refs=bug_ids[:3] or ["OpenAPI contract"], priority="medium")
+
+    wanted = set(categories or [])
+    selected = [c for c in cases if not wanted or c["category"] in wanted]
+    return selected or cases[:1]

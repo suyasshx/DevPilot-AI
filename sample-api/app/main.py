@@ -2,7 +2,9 @@
 DevPilot AI - Sample Target E-Commerce API Main Application.
 """
 
+import asyncio
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,7 +17,32 @@ from .routes import (
     admin as admin_routes,
 )
 
+from .database import db as _db
+
+# Optional periodic data reset (seconds) for shared public demos, so orders never exhaust
+# stock and created users don't pile up. Defect toggles are left as they are.
+_RESET_INTERVAL = int(os.environ.get("SAMPLE_API_RESET_INTERVAL_SECONDS", "0"))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = None
+    if _RESET_INTERVAL > 0:
+        async def _reset_loop() -> None:
+            while True:
+                await asyncio.sleep(_RESET_INTERVAL)
+                _db.reset()
+
+        task = asyncio.create_task(_reset_loop())
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="DevPilot AI Sample E-Commerce Target API",
     description=(
         "Production-style target API simulating an EA gaming e-commerce platform. "

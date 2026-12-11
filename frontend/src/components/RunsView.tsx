@@ -294,7 +294,7 @@ export const RunsView: React.FC<RunsViewProps> = ({
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, marginBottom: '6px' }}>
                   Failures & Errors
                 </div>
-                <div style={{ fontSize: '1.8rem', fontWeight: 800, color: runDetail.failed_tests > 0 ? 'var(--accent-red-bright)' : 'var(--accent-green-bright)' }}>
+                <div style={{ fontSize: '1.8rem', fontWeight: 800, color: runDetail.failed_tests + runDetail.error_tests > 0 ? 'var(--accent-red-bright)' : 'var(--accent-green-bright)' }}>
                   {runDetail.failed_tests + runDetail.error_tests}
                 </div>
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>

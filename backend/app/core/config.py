@@ -81,6 +81,22 @@ class Settings(BaseSettings):
     # (e.g. the bundled nginx) that sets X-Real-IP. Otherwise clients could spoof their IP.
     TRUST_PROXY_HEADERS: bool = False
 
+    # ------------------------------------------------------------------
+    # Public demo mode (portfolio / live demo deployments)
+    # ------------------------------------------------------------------
+    # Adds a "Try the live demo" button that creates a throwaway account pre-loaded with a
+    # showcase project. Demo accounts are deleted after DEMO_ACCOUNT_TTL_HOURS.
+    DEMO_MODE: bool = False
+    DEMO_ACCOUNT_TTL_HOURS: int = Field(default=24, ge=1, le=24 * 30)
+    DEMO_MAX_ACCOUNTS: int = Field(default=500, ge=1)
+    # The bundled sample target API the demo tests against, and the account the agent
+    # signs in with (public demo credentials of the sample API).
+    DEMO_TARGET_BASE_URL: str = "http://127.0.0.1:8001"
+    DEMO_TARGET_USERNAME: str = "qa_user"
+    DEMO_TARGET_PASSWORD: str = "SecretPass123!"
+    # Where the showcase spec and knowledge documents live (defaults to the repository layout).
+    DEMO_DATA_DIR: Optional[str] = None
+
     # Logging: "json" (one JSON object per line, for log collectors) or "text"
     LOG_FORMAT: str = "json"
     LOG_LEVEL: str = "INFO"

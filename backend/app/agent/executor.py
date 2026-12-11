@@ -23,6 +23,53 @@ def _is_sensitive_header(name: str) -> bool:
     return any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS)
 
 
+def schema_violations(value: Any, schema: Dict[str, Any], where: str = "body", limit: int = 5) -> List[str]:
+    """Return up to `limit` places where a JSON value does not match a (dereferenced) JSON schema.
+
+    Supports the subset OpenAPI responses use: type, properties/required, items,
+    anyOf/oneOf, enum and nullable.
+    """
+    problems: List[str] = []
+
+    def walk(v: Any, s: Dict[str, Any], at: str) -> None:
+        if len(problems) >= limit or not isinstance(s, dict):
+            return
+        options = s.get("anyOf") or s.get("oneOf")
+        if options:
+            if not any(not schema_violations(v, o, at, 1) for o in options if isinstance(o, dict)):
+                problems.append(f"{at}: value {v!r} matches none of the allowed types")
+            return
+        if v is None and (s.get("nullable") or s.get("type") == "null"):
+            return
+        kind = s.get("type")
+        ok = {
+            "object": isinstance(v, dict),
+            "array": isinstance(v, list),
+            "string": isinstance(v, str),
+            "integer": isinstance(v, int) and not isinstance(v, bool),
+            "number": isinstance(v, (int, float)) and not isinstance(v, bool),
+            "boolean": isinstance(v, bool),
+        }.get(kind, True)
+        if not ok:
+            problems.append(f"{at}: expected {kind}, got {type(v).__name__} ({str(v)[:40]!r})")
+            return
+        if "enum" in s and v not in s["enum"]:
+            problems.append(f"{at}: {v!r} is not one of {s['enum']}")
+        if isinstance(v, dict):
+            for req in s.get("required", []):
+                if req not in v:
+                    problems.append(f"{at}: missing required field '{req}'")
+            for key, sub in (s.get("properties") or {}).items():
+                if key in v:
+                    walk(v[key], sub, f"{at}.{key}")
+        elif isinstance(v, list) and isinstance(s.get("items"), dict):
+            for i, item in enumerate(v[:50]):
+                walk(item, s["items"], f"{at}[{i}]")
+
+    walk(value, schema, where)
+    return problems[:limit]
+
+
 @dataclass
 class ExecutionResultItem:
     """Evidentiary result from executing a single test case."""
@@ -139,11 +186,30 @@ class TestHarnessExecutor:
                         assertion_evidence.append("Error field check FAILED: Response does not contain 'error' or 'detail'.")
                         checks_passed = False
 
+                schema_problems: List[str] = []
+                response_schema = checks.get("response_schema")
+                if status_matched and isinstance(response_schema, dict) and response_schema:
+                    schema_problems = schema_violations(resp_body, response_schema)
+                    if schema_problems:
+                        checks_passed = False
+                        assertion_evidence.append(
+                            "Response schema check FAILED: " + "; ".join(schema_problems)
+                        )
+                    else:
+                        assertion_evidence.append("Response schema check PASSED: body matches the documented schema.")
+
                 is_passed = status_matched and checks_passed
                 error_type = None if is_passed else ("assertion_error" if actual_status != 500 else "server_crash")
-                error_msg = None if is_passed else (
-                    f"Expected status {test_case.expected_status}, received {actual_status}"
-                )
+                if is_passed:
+                    error_msg = None
+                elif not status_matched:
+                    error_msg = f"Expected status {test_case.expected_status}, received {actual_status}"
+                elif schema_problems:
+                    error_msg = "Response body violates the documented schema: " + "; ".join(schema_problems)
+                else:
+                    error_msg = "Response checks failed: " + "; ".join(
+                        e for e in assertion_evidence if "FAILED" in e
+                    )
 
                 return ExecutionResultItem(
                     test_id_code=test_case.test_id_code,

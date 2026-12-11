@@ -8,6 +8,7 @@ import json
 import re
 import time
 from typing import Optional, List, Dict, Any
+from .contract_synthesizer import extract_contract, synthesize_test_cases
 from .base import BaseLLMProvider, LLMResponse
 
 
@@ -19,7 +20,7 @@ class MockLLMProvider(BaseLLMProvider):
 
     def __init__(
         self,
-        model_name: str = "mock-llama-3.3-70b",
+        model_name: str = "offline-contract-generator",
         temperature: float = 0.0,
         simulate_malformed_attempts: int = 0,
         custom_responses: Optional[List[str]] = None,
@@ -76,7 +77,21 @@ class MockLLMProvider(BaseLLMProvider):
         )
 
     def _synthesize_grounded_response(self, user_prompt: str) -> str:
-        """Extract endpoint details from user prompt and synthesize grounded test cases."""
+        """Synthesize test cases from the endpoint contract embedded in the prompt.
+
+        Falls back to generic templates only when the prompt carries no contract JSON.
+        """
+        contract = extract_contract(user_prompt)
+        if contract is not None:
+            categories_match = re.search(r"categories:\s*\[([^\]]*)\]", user_prompt)
+            categories = [c.strip() for c in categories_match.group(1).split(",")] if categories_match else []
+            rag_match = re.search(r"### Retrieved Grounding Context:\n(.*?)(?:\n### |\Z)", user_prompt, re.DOTALL)
+            cases = synthesize_test_cases(contract, categories, rag_match.group(1) if rag_match else "")
+            return json.dumps({"test_cases": cases}, indent=2)
+        return self._synthesize_template_response(user_prompt)
+
+    def _synthesize_template_response(self, user_prompt: str) -> str:
+        """Generic template test cases for prompts without a contract (legacy fallback)."""
         # Detect endpoint path and method from user prompt
         method_match = re.search(r"HTTP Method:\s*(GET|POST|PUT|PATCH|DELETE)", user_prompt, re.IGNORECASE)
         path_match = re.search(r"Path:\s*([/\w\-_\{}]+)", user_prompt)

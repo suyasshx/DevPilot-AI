@@ -116,3 +116,24 @@ def test_admin_reset_restores_clean_baseline(client: httpx.Client, admin_auth_he
     defects_resp = client.get("/admin/defects", headers=admin_auth_headers)
     for name, state in defects_resp.json()["defects"].items():
         assert state is False, f"Defect '{name}' was not reset to False"
+
+
+def test_defect_baseline_from_environment(monkeypatch) -> None:
+    """SAMPLE_API_DEFECTS sets which defects start enabled; reset returns to that baseline."""
+    import pytest
+    from app.defects import DefectController
+
+    monkeypatch.setenv("SAMPLE_API_DEFECTS", "all")
+    controller = DefectController()
+    assert all(controller.get_status().values())
+    controller.set_defect("auth_bypass_on_orders", False)
+    controller.reset_all()
+    assert controller.get_status()["auth_bypass_on_orders"] is True
+
+    monkeypatch.setenv("SAMPLE_API_DEFECTS", "broken_schema_on_products")
+    status = DefectController().get_status()
+    assert status["broken_schema_on_products"] is True and sum(status.values()) == 1
+
+    monkeypatch.setenv("SAMPLE_API_DEFECTS", "not_a_defect")
+    with pytest.raises(ValueError):
+        DefectController()

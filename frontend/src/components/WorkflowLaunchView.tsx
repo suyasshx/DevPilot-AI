@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   PlayCircle,
   Cpu,
@@ -19,6 +19,8 @@ interface WorkflowLaunchViewProps {
   selectedEndpoint: ApiEndpoint | null;
   onSelectEndpoint: (ep: ApiEndpoint) => void;
   onRunFinished: (runId: string) => void;
+  /** Pre-filled target (the bundled sample API in demo mode). */
+  defaultTargetBaseUrl?: string | null;
 }
 
 export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
@@ -27,8 +29,12 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
   selectedEndpoint,
   onSelectEndpoint,
   onRunFinished,
+  defaultTargetBaseUrl,
 }) => {
-  const [targetBaseUrl, setTargetBaseUrl] = useState('http://localhost:8000');
+  const [targetBaseUrl, setTargetBaseUrl] = useState(defaultTargetBaseUrl || 'http://localhost:8000');
+  useEffect(() => {
+    if (defaultTargetBaseUrl) setTargetBaseUrl(defaultTargetBaseUrl);
+  }, [defaultTargetBaseUrl]);
   const [objective, setObjective] = useState(
     'Perform comprehensive boundary testing, negative schema validation, and defect detection.'
   );
@@ -228,7 +234,11 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
                 type="password"
                 className="input"
                 style={{ fontFamily: 'var(--font-mono)' }}
-                placeholder="Bearer token for protected endpoints"
+                placeholder={
+                  defaultTargetBaseUrl && targetBaseUrl === defaultTargetBaseUrl
+                    ? 'Not needed for the demo API (signed in automatically)'
+                    : 'Bearer token for protected endpoints'
+                }
                 value={authToken}
                 onChange={(e) => setAuthToken(e.target.value)}
                 disabled={executing}

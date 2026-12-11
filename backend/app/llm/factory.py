@@ -25,7 +25,7 @@ def get_llm_provider(
     """
     if force_mock or not settings.GROQ_API_KEY or settings.GROQ_API_KEY.strip() == "":
         logger.info("Using MockLLMProvider for contract-grounded test generation (offline / CI mode).")
-        return MockLLMProvider(model_name=model_override or "mock-llama-3.3-70b")
+        return MockLLMProvider(model_name=model_override or "offline-contract-generator")
 
     logger.info("Using GroqLLMProvider (model: %s)", model_override or settings.GROQ_MODEL)
     return GroqLLMProvider(

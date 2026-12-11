@@ -1,0 +1,77 @@
+# DevPilot AI - web server for the all-in-one demo container (non-root, port 7860).
+# The hosting platform terminates HTTPS in front of this container.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		# Requests arrive through the platform's internal proxies. Take the client address
+		# from X-Forwarded-For, reading right-to-left past private-network hops, so clients
+		# can't spoof it by sending their own header.
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+:7860 {
+	encode zstd gzip
+
+	# Security headers for the dashboard. "?" only sets a header when the backend hasn't
+	# set its own, so API responses (e.g. the sandboxed report CSP) are left intact.
+	header {
+		?Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://huggingface.co"
+		?X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		?Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Readiness probe for uptime monitors.
+	handle /healthz {
+		rewrite * /health/ready
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# API and interactive API docs (Swagger UI / ReDoc) are served by the backend.
+	@backend path /api/* /docs /docs/* /redoc /openapi.json
+	handle @backend {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up X-Real-IP {client_ip}
+			# Live run telemetry uses Server-Sent Events.
+			flush_interval -1
+		}
+	}
+
+	# Never serve dotfiles (.env, .git, ...). Checked before the SPA fallback below,
+	# which would otherwise rewrite them to index.html.
+	@hidden path_regexp /\.
+	handle @hidden {
+		respond 404
+	}
+
+	# The React dashboard (single-page app).
+	handle {
+		root * /app/frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+
+	log {
+		output stdout
+		# Reset/verification links and report links carry one-time tokens: never log them.
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace token REDACTED
+					replace access REDACTED
+				}
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Referer delete
+			}
+		}
+	}
+}

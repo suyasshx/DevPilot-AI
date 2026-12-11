@@ -76,6 +76,7 @@ app.add_middleware(
     auth_paths=[
         f"{settings.API_V1_PREFIX}/auth/login",
         f"{settings.API_V1_PREFIX}/auth/register",
+        f"{settings.API_V1_PREFIX}/auth/demo",
         f"{settings.API_V1_PREFIX}/auth/change-password",
         f"{settings.API_V1_PREFIX}/auth/password-reset/",
         f"{settings.API_V1_PREFIX}/auth/verify-email/",
@@ -96,6 +97,16 @@ def root() -> dict:
         "status": "operational",
         "version": "1.0.0",
         "api_v1": settings.API_V1_PREFIX,
+    }
+
+
+@app.get(f"{settings.API_V1_PREFIX}/meta", tags=["System"])
+def public_meta() -> dict:
+    """Public, non-sensitive settings the dashboard needs before sign-in."""
+    return {
+        "demo_mode": settings.DEMO_MODE,
+        "demo_target_base_url": settings.DEMO_TARGET_BASE_URL if settings.DEMO_MODE else None,
+        "registration_open": settings.ALLOW_REGISTRATION,
     }
 
 
