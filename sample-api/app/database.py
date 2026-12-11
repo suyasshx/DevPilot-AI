@@ -142,8 +142,10 @@ class InMemoryDatabase:
             self.users = copy.deepcopy(INITIAL_USERS)
             self.products = copy.deepcopy(INITIAL_PRODUCTS)
             self.orders = copy.deepcopy(INITIAL_ORDERS)
-            self.user_seq = max(self.users.keys(), default=0)
-            self.order_seq = max(self.orders.keys(), default=100)
+            # IDs keep increasing across resets, so a token issued to a user that a reset
+            # removed can never authenticate as a different, newer user with the same ID.
+            self.user_seq = max(self.user_seq, max(self.users.keys(), default=0))
+            self.order_seq = max(self.order_seq, max(self.orders.keys(), default=100))
 
     def next_user_id(self) -> int:
         with self._lock:

@@ -68,7 +68,6 @@ pnpm-debug.log*
 *.sqlite3
 devpilot.db
 data/
-backups/
 
 # --- Logs & Runtime State ---
 *.log
@@ -83,3 +82,7 @@ ehthumbs.db
 *.swp
 *.swo
 *~
+backups/
+
+# Replay demo data (generated in CI by scripts/capture_replay.py)
+frontend/public/replay/

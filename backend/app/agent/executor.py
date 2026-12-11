@@ -12,6 +12,7 @@ import httpx
 
 from ..schemas.test_case import GeneratedTestCaseItem
 from ..core.config import settings
+from ..core.urls import has_dot_segments, is_under, relative_to_target
 
 
 _SENSITIVE_HEADER_MARKERS = ("auth", "cookie", "token", "secret", "password", "api-key", "apikey", "x-api", "session")
@@ -21,6 +22,70 @@ def _is_sensitive_header(name: str) -> bool:
     """True for headers that may carry credentials and must never be persisted in clear text."""
     lowered = name.lower()
     return any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS)
+
+
+def _matches_type(v: Any, kind: Any) -> bool:
+    """JSON Schema type check (bool is not an integer/number; unknown types are permissive)."""
+    return {
+        "null": v is None,
+        "object": isinstance(v, dict),
+        "array": isinstance(v, list),
+        "string": isinstance(v, str),
+        # JSON doesn't distinguish 1 from 1.0, and JSON Schema counts both as integers.
+        "integer": (isinstance(v, int) or (isinstance(v, float) and v.is_integer())) and not isinstance(v, bool),
+        "number": isinstance(v, (int, float)) and not isinstance(v, bool),
+        "boolean": isinstance(v, bool),
+    }.get(kind, True) if isinstance(kind, str) else True
+
+
+def schema_violations(value: Any, schema: Dict[str, Any], where: str = "body", limit: int = 5) -> List[str]:
+    """Return up to `limit` places where a JSON value does not match a (dereferenced) JSON schema.
+
+    Supports the subset OpenAPI responses use: type, properties/required, items,
+    anyOf/oneOf, enum and nullable.
+    """
+    problems: List[str] = []
+
+    def walk(v: Any, s: Dict[str, Any], at: str) -> None:
+        if len(problems) >= limit or not isinstance(s, dict):
+            return
+        if isinstance(s.get("anyOf"), list):
+            options = [o for o in s["anyOf"] if isinstance(o, dict)]
+            if not any(not schema_violations(v, o, at, 1) for o in options):
+                problems.append(f"{at}: value {str(v)[:40]!r} matches none of the allowed types")
+                return
+            # Matched an option; constraints next to anyOf (type, required, properties...) still apply.
+        if isinstance(s.get("oneOf"), list):
+            options = [o for o in s["oneOf"] if isinstance(o, dict)]
+            matches = sum(1 for o in options if not schema_violations(v, o, at, 1))
+            if matches != 1:
+                problems.append(f"{at}: value {str(v)[:40]!r} must match exactly one allowed schema (matched {matches})")
+                return
+        if v is None and s.get("nullable"):
+            return
+        kind = s.get("type")
+        kinds = kind if isinstance(kind, list) else ([kind] if kind else [])
+        if kinds and not any(_matches_type(v, k) for k in kinds):
+            expected = "/".join(str(k) for k in kinds)
+            problems.append(f"{at}: expected {expected}, got {type(v).__name__} ({str(v)[:40]!r})")
+            return
+        if "enum" in s and v not in s["enum"]:
+            problems.append(f"{at}: {v!r} is not one of {s['enum']}")
+        if isinstance(v, dict):
+            for req in s.get("required", []):
+                if req not in v:
+                    problems.append(f"{at}: missing required field '{req}'")
+            for key, sub in (s.get("properties") or {}).items():
+                if key in v:
+                    walk(v[key], sub, f"{at}.{key}")
+        elif isinstance(v, list) and isinstance(s.get("items"), dict):
+            for i, item in enumerate(v):
+                if len(problems) >= limit:
+                    break
+                walk(item, s["items"], f"{at}[{i}]")
+
+    walk(value, schema, where)
+    return problems[:limit]
 
 
 @dataclass
@@ -64,6 +129,18 @@ class TestHarnessExecutor:
             raise ValueError(
                 f"Security violation: Target host '{host}' is not in ALLOWED_TARGET_HOSTS ({self.allowed_hosts})."
             )
+        if has_dot_segments(url):
+            raise ValueError("Security violation: target paths may not contain '.' or '..' segments.")
+        if settings.DEMO_MODE:
+            # The public demo shares one target (the sample API, whose admin password is public).
+            # Requests must stay inside it, and its admin routes are off limits, so uploaded
+            # specs can't use the agent to reach other local ports, this server's own API, or
+            # the demo target's admin controls.
+            relative = relative_to_target(url, settings.DEMO_TARGET_BASE_URL)
+            if relative is None:
+                raise ValueError("Security violation: in the demo, tests can only target the bundled sample API.")
+            if is_under(relative, "/admin"):
+                raise ValueError("Security violation: the demo target's admin routes can't be tested.")
 
     async def execute_test(
         self,
@@ -139,11 +216,30 @@ class TestHarnessExecutor:
                         assertion_evidence.append("Error field check FAILED: Response does not contain 'error' or 'detail'.")
                         checks_passed = False
 
+                schema_problems: List[str] = []
+                response_schema = checks.get("response_schema")
+                if status_matched and isinstance(response_schema, dict) and response_schema:
+                    schema_problems = schema_violations(resp_body, response_schema)
+                    if schema_problems:
+                        checks_passed = False
+                        assertion_evidence.append(
+                            "Response schema check FAILED: " + "; ".join(schema_problems)
+                        )
+                    else:
+                        assertion_evidence.append("Response schema check PASSED: body matches the documented schema.")
+
                 is_passed = status_matched and checks_passed
                 error_type = None if is_passed else ("assertion_error" if actual_status != 500 else "server_crash")
-                error_msg = None if is_passed else (
-                    f"Expected status {test_case.expected_status}, received {actual_status}"
-                )
+                if is_passed:
+                    error_msg = None
+                elif not status_matched:
+                    error_msg = f"Expected status {test_case.expected_status}, received {actual_status}"
+                elif schema_problems:
+                    error_msg = "Response body violates the documented schema: " + "; ".join(schema_problems)
+                else:
+                    error_msg = "Response checks failed: " + "; ".join(
+                        e for e in assertion_evidence if "FAILED" in e
+                    )
 
                 return ExecutionResultItem(
                     test_id_code=test_case.test_id_code,

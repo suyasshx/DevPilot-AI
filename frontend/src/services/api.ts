@@ -7,8 +7,14 @@ import {
   TestResult,
   WorkflowLaunchPayload,
 } from '../types/api';
+import { REPLAY, replayFetch } from './replay';
 
 const BASE_URL = '/api/v1';
+
+// In replay builds (static GitHub Pages demo) every API call is answered from a recording.
+const httpFetch: (input: string, init?: RequestInit) => Promise<Response> = REPLAY
+  ? replayFetch
+  : (input, init) => fetch(input, init);
 
 // ---------------------------------------------------------------------------
 // Authentication
@@ -24,7 +30,27 @@ export interface AuthUser {
   username: string;
   is_admin: boolean;
   email_verified: boolean;
+  is_demo?: boolean;
   created_at: string;
+}
+
+export interface PublicMeta {
+  demo_mode: boolean;
+  demo_target_base_url: string | null;
+  registration_open: boolean;
+  /** True on the static replay site. */
+  replay?: boolean;
+}
+
+/** Public, non-sensitive server settings (demo mode, sign-up availability). */
+export async function getMeta(): Promise<PublicMeta> {
+  try {
+    const res = await httpFetch(`${BASE_URL}/meta`);
+    if (res.ok) return await res.json();
+  } catch {
+    /* fall through */
+  }
+  return { demo_mode: false, demo_target_base_url: null, registration_open: true };
 }
 
 export type RegisterResult = { user: AuthUser } | { pendingMessage: string };
@@ -70,7 +96,7 @@ async function errorMessage(res: Response, fallback: string): Promise<string> {
 
 /** POST JSON to a public auth endpoint and return its { message }. */
 async function postMessage(path: string, body: unknown, fallback: string): Promise<string> {
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const res = await httpFetch(`${BASE_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -85,7 +111,7 @@ async function authFetch(input: string, init: RequestInit = {}): Promise<Respons
   const headers = new Headers(init.headers);
   const token = getToken();
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  const res = await fetch(input, { ...init, headers });
+  const res = await httpFetch(input, { ...init, headers });
   if (res.status === 401 && token) {
     setToken(null);
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
@@ -95,7 +121,7 @@ async function authFetch(input: string, init: RequestInit = {}): Promise<Respons
 
 export const auth = {
   async login(email: string, password: string): Promise<AuthUser> {
-    const res = await fetch(`${BASE_URL}/auth/login`, {
+    const res = await httpFetch(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -108,7 +134,7 @@ export const auth = {
 
   /** Registers; when email confirmation is required the server answers 202 with a message. */
   async register(email: string, username: string, password: string): Promise<RegisterResult> {
-    const res = await fetch(`${BASE_URL}/auth/register`, {
+    const res = await httpFetch(`${BASE_URL}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, username, password }),
@@ -121,6 +147,15 @@ export const auth = {
     const data: TokenResponse = await res.json();
     setToken(data.access_token);
     return { user: data.user };
+  },
+
+  /** Starts a live-demo session in a fresh, throwaway account with a showcase project. */
+  async startDemo(): Promise<AuthUser> {
+    const res = await httpFetch(`${BASE_URL}/auth/demo`, { method: 'POST' });
+    if (!res.ok) throw new Error(await errorMessage(res, 'Could not start the demo'));
+    const data: TokenResponse = await res.json();
+    setToken(data.access_token);
+    return data.user;
   },
 
   async requestPasswordReset(email: string): Promise<string> {

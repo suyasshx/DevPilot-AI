@@ -78,8 +78,32 @@ class Settings(BaseSettings):
     # Without it, limits are per process.
     REDIS_URL: Optional[str] = None
     # Only enable when the backend is reachable exclusively through a reverse proxy
-    # (e.g. the bundled nginx) that sets X-Real-IP. Otherwise clients could spoof their IP.
+    # that sets X-Real-IP. Otherwise clients could spoof their IP.
     TRUST_PROXY_HEADERS: bool = False
+
+    # ------------------------------------------------------------------
+    # Public demo mode (portfolio / live demo deployments)
+    # ------------------------------------------------------------------
+    # Adds a "Try the live demo" button that creates a throwaway account pre-loaded with a
+    # showcase project. Demo accounts are deleted after DEMO_ACCOUNT_TTL_HOURS.
+    DEMO_MODE: bool = False
+    DEMO_ACCOUNT_TTL_HOURS: int = Field(default=24, ge=1, le=24 * 30)
+    DEMO_MAX_ACCOUNTS: int = Field(default=500, ge=1)
+    # The bundled sample target API the demo tests against, and the account the agent
+    # signs in with (public demo credentials of the sample API). Defaults to the mounted
+    # copy (DEMO_MOUNT_SAMPLE_API) on this server, otherwise to http://127.0.0.1:8001.
+    DEMO_TARGET_BASE_URL: Optional[str] = None
+    # Run the sample API inside this process at /sample-api (single-process demo hosting).
+    DEMO_MOUNT_SAMPLE_API: bool = False
+    SAMPLE_API_DIR: Optional[str] = None
+    # Serve the built dashboard (e.g. ../frontend/dist) from this process.
+    SERVE_FRONTEND_DIR: Optional[str] = None
+    # Port this server listens on (set by hosting platforms); used for the mounted sample API URL.
+    PORT: int = 8000
+    DEMO_TARGET_USERNAME: str = "qa_user"
+    DEMO_TARGET_PASSWORD: str = "SecretPass123!"
+    # Where the showcase spec and knowledge documents live (defaults to the repository layout).
+    DEMO_DATA_DIR: Optional[str] = None
 
     # Logging: "json" (one JSON object per line, for log collectors) or "text"
     LOG_FORMAT: str = "json"
@@ -153,6 +177,10 @@ class Settings(BaseSettings):
             if value is not None and value.strip().strip("\"'") == "":
                 setattr(self, name, None)
         self.PUBLIC_BASE_URL = self.PUBLIC_BASE_URL.rstrip("/")
+        if not self.DEMO_TARGET_BASE_URL:
+            self.DEMO_TARGET_BASE_URL = (
+                f"http://127.0.0.1:{self.PORT}/sample-api" if self.DEMO_MOUNT_SAMPLE_API else "http://127.0.0.1:8001"
+            )
         if self.SMTP_SECURITY not in ("starttls", "ssl", "none"):
             raise ValueError("SMTP_SECURITY must be one of: starttls, ssl, none.")
         if self.REQUIRE_EMAIL_VERIFICATION and not self.SMTP_HOST and self.is_production:

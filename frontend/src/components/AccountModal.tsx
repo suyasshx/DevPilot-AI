@@ -111,6 +111,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClos
           </div>
         )}
 
+        {user.is_demo ? (
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
+            This is a temporary demo workspace, so password and session settings are turned off.
+            It is deleted automatically after 24 hours. Create a regular account to keep your work.
+          </p>
+        ) : (
+        <>
         <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <h3 style={{ fontSize: '0.95rem', fontWeight: 700 }}>Change password</h3>
           <div>
@@ -138,6 +145,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClos
             Sign out all devices
           </button>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

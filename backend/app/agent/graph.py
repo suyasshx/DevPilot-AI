@@ -251,7 +251,6 @@ def evaluate_node(state: QAWorkflowState) -> Dict[str, Any]:
                 is_failure=False,
             )
         else:
-            failed_tests += 1
             verdict = classify_test_failure(
                 expected_status=r.get("expected_status", 200),
                 actual_status=r.get("actual_status"),
@@ -260,8 +259,12 @@ def evaluate_node(state: QAWorkflowState) -> Dict[str, Any]:
                 response_body=r.get("response_body"),
             )
             cat_name = verdict.category
+            # Errors (crashes, unreachable target) and failures are counted separately,
+            # matching rerun accounting: passed + failed + errors == total.
             if cat_name in ("execution_error", "infrastructure_failure"):
                 error_tests += 1
+            else:
+                failed_tests += 1
 
         category_counts[cat_name] = category_counts.get(cat_name, 0) + 1
         classifications.append({

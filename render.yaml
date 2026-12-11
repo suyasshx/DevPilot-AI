@@ -1,0 +1,50 @@
+# Render Blueprint: the DevPilot AI live demo on Render's free tier (no Docker).
+#
+# One Python process serves everything: the API, the built React dashboard, and the
+# sample target API with its 4 planted bugs (mounted at /sample-api). Data is kept in
+# SQLite and resets whenever the service restarts, so every visitor starts clean.
+services:
+  - type: web
+    name: devpilot-ai
+    runtime: python
+    plan: free
+    buildCommand: >-
+      pip install -r backend/requirements.txt -r sample-api/requirements.txt &&
+      cd frontend && npm ci && npm run build
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-server-header
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ENVIRONMENT
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      # SAMPLE_API_JWT_SECRET is left unset on purpose: the sample API keeps its users in
+      # memory, so a fresh signing key on every start stops old tokens matching new users.
+      - key: DATABASE_URL
+        value: sqlite+aiosqlite:////tmp/devpilot.db
+      - key: AUTO_CREATE_TABLES
+        value: "true"
+      - key: DEMO_MODE
+        value: "true"
+      - key: DEMO_MOUNT_SAMPLE_API
+        value: "true"
+      - key: SERVE_FRONTEND_DIR
+        value: ../frontend/dist
+      - key: ENABLE_DOCS
+        value: "true"
+      - key: ALLOWED_TARGET_HOSTS
+        value: '["127.0.0.1"]'
+      - key: SAMPLE_API_DEFECTS
+        value: all
+      - key: SAMPLE_API_RESET_INTERVAL_SECONDS
+        value: "900"
+      # All visitors arrive through Render's proxy, so limits are shared: keep them roomy.
+      - key: RATE_LIMIT_DEFAULT_PER_MINUTE
+        value: "600"
+      - key: RATE_LIMIT_AUTH_PER_MINUTE
+        value: "60"
+      - key: LOG_FORMAT
+        value: json

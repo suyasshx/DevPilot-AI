@@ -71,6 +71,7 @@ class UserResponse(BaseModel):
     username: str
     is_admin: bool
     email_verified: bool
+    is_demo: bool = False
     created_at: datetime
 
 

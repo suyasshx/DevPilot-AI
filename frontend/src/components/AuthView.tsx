@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, LogIn, MailCheck, UserPlus } from 'lucide-react';
-import { auth, AuthUser } from '../services/api';
+import { KeyRound, LogIn, MailCheck, PlayCircle, UserPlus } from 'lucide-react';
+import { auth, AuthUser, PublicMeta } from '../services/api';
+import { LIVE_DEMO_URL } from '../services/replay';
 
 interface AuthViewProps {
   onAuthenticated: (user: AuthUser) => void;
+  meta?: PublicMeta | null;
 }
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify';
@@ -47,7 +49,7 @@ const TITLES: Record<Mode, string> = {
   verify: 'Confirming your email',
 };
 
-export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
+export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => {
   const initial = useRef(readLinkFromUrl()).current;
   const [mode, setMode] = useState<Mode>(initial.mode);
   const [linkToken] = useState<string | null>(initial.token);
@@ -58,6 +60,22 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
+  const [startingDemo, setStartingDemo] = useState(false);
+
+  // One sign-in at a time: a late answer must not swap the account another one just opened.
+  const busy = loading || startingDemo;
+
+  const startDemo = async () => {
+    if (busy) return;
+    setStartingDemo(true);
+    setError(null);
+    try {
+      onAuthenticated(await auth.startDemo());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the demo');
+      setStartingDemo(false);
+    }
+  };
 
   const switchMode = (next: Mode) => {
     setMode(next);
@@ -85,6 +103,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -158,10 +177,12 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
       <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', padding: '28px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
           <Icon size={22} color="var(--accent-cyan)" />
-          <h1 style={{ fontSize: '1.25rem', fontWeight: 700 }}>{TITLES[mode]}</h1>
+          <h1 style={{ fontSize: '1.25rem', fontWeight: 700 }}>{meta?.replay ? 'DevPilot AI demo' : TITLES[mode]}</h1>
         </div>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '20px' }}>
-          {mode === 'login' && 'Use the email and password you registered with.'}
+          {mode === 'login' && (meta?.replay
+            ? 'An autonomous agent that tests APIs from their OpenAPI contract.'
+            : 'Use the email and password you registered with.')}
           {mode === 'register' && 'Your projects are private to your account.'}
           {mode === 'forgot' && "Enter your account's email and we'll send you a reset link."}
           {mode === 'reset' && 'This will sign you out on every other device.'}
@@ -209,7 +230,46 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
           </div>
         )}
 
-        {mode !== 'verify' && (
+        {meta?.demo_mode && mode === 'login' && (
+          <div style={{ marginBottom: '20px' }}>
+            <button
+              id="btn-try-demo"
+              type="button"
+              className="btn btn-primary"
+              onClick={startDemo}
+              disabled={busy}
+              style={{ width: '100%', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
+            >
+              <PlayCircle size={18} />
+              {startingDemo
+                ? 'Preparing your demo workspace...'
+                : meta.replay
+                  ? 'Open the demo'
+                  : 'Try the live demo (no sign-up)'}
+            </button>
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '8px', textAlign: 'center' }}>
+              {meta.replay
+                ? 'A recorded session of the real agent testing a sample API with 4 planted bugs.'
+                : 'Opens a private, temporary workspace with a sample API that has 4 planted bugs.'}
+            </p>
+            {meta.replay && LIVE_DEMO_URL && (
+              <p style={{ fontSize: '0.8rem', marginTop: '10px', textAlign: 'center' }}>
+                <a href={LIVE_DEMO_URL} style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>
+                  Prefer the live version? Run the agent for real
+                </a>
+              </p>
+            )}
+            {!meta.replay && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '18px', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                <span style={{ flex: 1, height: '1px', background: 'var(--border-subtle)' }} />
+                or sign in
+                <span style={{ flex: 1, height: '1px', background: 'var(--border-subtle)' }} />
+              </div>
+            )}
+          </div>
+        )}
+
+        {mode !== 'verify' && !meta?.replay && (
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {showEmail && (
               <div>
@@ -280,14 +340,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
               </div>
             )}
 
-            <button id="btn-auth-submit" type="submit" className="btn btn-primary" disabled={loading}>
+            <button id="btn-auth-submit" type="submit" className="btn btn-primary" disabled={busy}>
               {loading ? 'Please wait...' : submitLabel}
             </button>
           </form>
         )}
 
         <div style={{ marginTop: '18px', fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
-          {mode === 'login' && (
+          {mode === 'login' && meta?.registration_open !== false && !meta?.replay && (
             <>
               Don&apos;t have an account?{' '}
               <button id="btn-auth-switch-mode" type="button" style={linkButtonStyle} onClick={() => switchMode('register')}>

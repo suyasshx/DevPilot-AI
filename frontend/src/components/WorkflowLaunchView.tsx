@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   PlayCircle,
   Cpu,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Project, ApiEndpoint } from '../types/api';
 import { api } from '../services/api';
+import { REPLAY } from '../services/replay';
 
 interface WorkflowLaunchViewProps {
   project: Project;
@@ -19,6 +20,8 @@ interface WorkflowLaunchViewProps {
   selectedEndpoint: ApiEndpoint | null;
   onSelectEndpoint: (ep: ApiEndpoint) => void;
   onRunFinished: (runId: string) => void;
+  /** Pre-filled target (the bundled sample API in demo mode). */
+  defaultTargetBaseUrl?: string | null;
 }
 
 export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
@@ -27,8 +30,12 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
   selectedEndpoint,
   onSelectEndpoint,
   onRunFinished,
+  defaultTargetBaseUrl,
 }) => {
-  const [targetBaseUrl, setTargetBaseUrl] = useState('http://localhost:8000');
+  const [targetBaseUrl, setTargetBaseUrl] = useState(defaultTargetBaseUrl || 'http://localhost:8000');
+  useEffect(() => {
+    if (defaultTargetBaseUrl) setTargetBaseUrl(defaultTargetBaseUrl);
+  }, [defaultTargetBaseUrl]);
   const [objective, setObjective] = useState(
     'Perform comprehensive boundary testing, negative schema validation, and defect detection.'
   );
@@ -49,7 +56,11 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
   const [liveLogs, setLiveLogs] = useState<string[]>([]);
   const [executionResult, setExecutionResult] = useState<any | null>(null);
 
+  // The static replay can only play back the recorded run, so its settings are fixed.
+  const locked = executing || REPLAY;
+
   const toggleCategory = (cat: string) => {
+    if (locked) return;
     if (selectedCategories.includes(cat)) {
       if (selectedCategories.length > 1) {
         setSelectedCategories(selectedCategories.filter((c) => c !== cat));
@@ -149,6 +160,23 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
               </select>
             </div>
 
+            {REPLAY && (
+              <div
+                id="replay-launch-note"
+                style={{
+                  fontSize: '0.78rem',
+                  color: 'var(--text-secondary)',
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: '8px',
+                  padding: '8px 12px',
+                }}
+              >
+                Replay mode: launching plays back a real recorded run against the bundled sample API with the
+                settings below. Open the live demo to change them.
+              </div>
+            )}
+
             {/* Target Base URL */}
             <div>
               <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
@@ -163,7 +191,7 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
                 value={targetBaseUrl}
                 onChange={(e) => setTargetBaseUrl(e.target.value)}
                 required
-                disabled={executing}
+                disabled={locked}
               />
             </div>
 
@@ -179,7 +207,7 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
                 placeholder="Guide the AI test generator with specific scenarios, security boundaries, or regression goals..."
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}
-                disabled={executing}
+                disabled={locked}
               />
             </div>
 
@@ -197,7 +225,7 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
                       key={cat}
                       id={`btn-cat-${cat}`}
                       onClick={() => toggleCategory(cat)}
-                      disabled={executing}
+                      disabled={locked}
                       style={{
                         padding: '6px 12px',
                         borderRadius: '20px',
@@ -207,7 +235,7 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
                         color: checked ? 'var(--accent-cyan)' : 'var(--text-secondary)',
                         fontSize: '0.78rem',
                         fontWeight: 600,
-                        cursor: 'pointer',
+                        cursor: locked ? 'not-allowed' : 'pointer',
                         textTransform: 'capitalize',
                       }}
                     >
@@ -228,10 +256,14 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
                 type="password"
                 className="input"
                 style={{ fontFamily: 'var(--font-mono)' }}
-                placeholder="Bearer token for protected endpoints"
+                placeholder={
+                  defaultTargetBaseUrl && targetBaseUrl === defaultTargetBaseUrl
+                    ? 'Not needed for the demo API (signed in automatically)'
+                    : 'Bearer token for protected endpoints'
+                }
                 value={authToken}
                 onChange={(e) => setAuthToken(e.target.value)}
-                disabled={executing}
+                disabled={locked}
               />
             </div>
 
