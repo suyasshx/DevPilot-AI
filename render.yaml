@@ -1,0 +1,12 @@
+# Render Blueprint: the DevPilot AI live demo on Render's free tier.
+# One container (deploy/demo/Dockerfile): dashboard, API and the sample target API with
+# its planted bugs, in demo mode. Data is kept in SQLite and resets on every restart.
+services:
+  - type: web
+    name: devpilot-ai
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/demo/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true

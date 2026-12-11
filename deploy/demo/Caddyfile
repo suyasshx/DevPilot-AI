@@ -1,4 +1,4 @@
-# DevPilot AI - web server for the all-in-one demo container (non-root, port 7860).
+# DevPilot AI - web server for the all-in-one demo container (non-root).
 # The hosting platform terminates HTTPS in front of this container.
 {
 	admin off
@@ -14,7 +14,7 @@
 	}
 }
 
-:7860 {
+:{$PORT:7860} {
 	encode zstd gzip
 
 	# Security headers for the dashboard. "?" only sets a header when the backend hasn't

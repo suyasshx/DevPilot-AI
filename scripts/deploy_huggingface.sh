@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Deploy the all-in-one DevPilot AI demo to a Hugging Face Docker Space.
+# Note: Hugging Face requires a PRO subscription to host Docker Spaces.
 #
 # Usage:  HF_TOKEN=hf_xxx scripts/deploy_huggingface.sh [owner/space-name] [git-ref]
 #   owner/space-name  defaults to <your HF username>/devpilot-ai
@@ -42,11 +43,12 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 # Only committed files, and only what the demo image needs.
-git archive --format=tar "${REF}" backend sample-api frontend sample-data deploy/huggingface | tar -x -C "$STAGE"
+git archive --format=tar "${REF}" backend sample-api frontend sample-data deploy/demo | tar -x -C "$STAGE"
 rm -rf "$STAGE/backend/tests" "$STAGE/sample-api/tests"
-mv "$STAGE/deploy/huggingface/Dockerfile" "$STAGE/Dockerfile"
-mv "$STAGE/deploy/huggingface/SPACE_README.md" "$STAGE/README.md"
-mv "$STAGE/deploy/huggingface/dockerignore" "$STAGE/.dockerignore"
+mv "$STAGE/deploy/demo/Dockerfile" "$STAGE/Dockerfile"
+mv "$STAGE/deploy/demo/SPACE_README.md" "$STAGE/README.md"
+mv "$STAGE/deploy/demo/dockerignore" "$STAGE/.dockerignore"
+# The Space image copies files from deploy/demo/ (kept in place).
 
 name="$(git config user.name || echo 'DevPilot AI deploy')"
 email="$(git config user.email || echo 'deploy@localhost')"

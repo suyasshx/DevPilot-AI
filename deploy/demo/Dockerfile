@@ -1,6 +1,6 @@
-# DevPilot AI - all-in-one live demo image (Hugging Face Docker Space).
+# DevPilot AI - all-in-one live demo image (Render, Hugging Face Spaces, or any Docker host).
 #
-# One container runs: Caddy (dashboard + reverse proxy, port 7860) -> FastAPI backend
+# One container runs: Caddy (dashboard + reverse proxy, port $PORT, default 7860) -> FastAPI backend
 # (127.0.0.1:8000) and the sample target API with its planted bugs (127.0.0.1:8001).
 # Data lives in SQLite under /tmp and resets on every restart: each restart is a clean demo.
 
@@ -32,10 +32,10 @@ COPY backend /app/backend
 COPY sample-api /app/sample-api
 COPY sample-data /app/sample-data
 COPY --from=frontend /build/dist /app/frontend/dist
-COPY deploy/huggingface/Caddyfile /app/deploy/Caddyfile
-COPY deploy/huggingface/start.sh /app/deploy/start.sh
+COPY deploy/demo/Caddyfile /app/deploy/Caddyfile
+COPY deploy/demo/start.sh /app/deploy/start.sh
 
-# Hugging Face runs containers as uid 1000.
+# Runs as an unprivileged user (uid 1000, as Hugging Face Spaces require).
 RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin user \
     && chmod +x /app/deploy/start.sh \
     && mkdir -p /tmp/devpilot \

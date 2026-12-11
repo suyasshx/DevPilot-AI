@@ -5,7 +5,8 @@ set -euo pipefail
 # Per-boot secrets unless provided as Space secrets (sessions reset with the data anyway).
 export SECRET_KEY="${SECRET_KEY:-$(python -c 'import secrets; print(secrets.token_urlsafe(64))')}"
 export SAMPLE_API_JWT_SECRET="${SAMPLE_API_JWT_SECRET:-$(python -c 'import secrets; print(secrets.token_urlsafe(48))')}"
-PUBLIC_HOST="${SPACE_HOST:-localhost:7860}"
+# Public hostname: Render sets RENDER_EXTERNAL_HOSTNAME, Hugging Face sets SPACE_HOST.
+PUBLIC_HOST="${RENDER_EXTERNAL_HOSTNAME:-${SPACE_HOST:-localhost:${PORT:-7860}}}"
 export PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-https://${PUBLIC_HOST}}"
 export CORS_ORIGINS="${CORS_ORIGINS:-[\"https://${PUBLIC_HOST}\"]}"
 
@@ -27,7 +28,7 @@ done
 
 caddy run --config /app/deploy/Caddyfile --adapter caddyfile &
 
-echo "DevPilot AI demo is up on port 7860 (public URL: ${PUBLIC_BASE_URL})"
+echo "DevPilot AI demo is up on port ${PORT:-7860} (public URL: ${PUBLIC_BASE_URL})"
 wait -n
 echo "A DevPilot AI process exited; stopping container." >&2
 exit 1
