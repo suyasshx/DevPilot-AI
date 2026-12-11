@@ -48,7 +48,7 @@ jobs:
         env:
           VITE_REPLAY: "true"
           VITE_BASE: /${{ github.event.repository.name }}/
-          VITE_LIVE_DEMO_URL: ${{ vars.LIVE_DEMO_URL || 'https://devpilot-ai.onrender.com' }}
+          VITE_LIVE_DEMO_URL: ${{ vars.LIVE_DEMO_URL || 'https://devpilot-ai-omkz.onrender.com' }}
         run: |
           npm ci
           npm run build
