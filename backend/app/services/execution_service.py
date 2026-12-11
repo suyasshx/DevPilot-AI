@@ -151,10 +151,13 @@ class ExecutionService:
         limit: int = 100,
         status_filter: Optional[str] = None,
         failure_category_filter: Optional[str] = None,
+        project_id: Optional[str] = None,
     ) -> PaginatedTestResultsResponse:
         """List individual test results for a run, joined with TestCase metadata."""
         # Find run to support lookup by run_uuid or id
         run_stmt = select(TestRun.id).where((TestRun.id == run_id) | (TestRun.run_uuid == run_id))
+        if project_id is not None:
+            run_stmt = run_stmt.where(TestRun.project_id == project_id)
         resolved_run_id = (await db.execute(run_stmt)).scalar_one_or_none()
         if not resolved_run_id:
             return PaginatedTestResultsResponse(total=0, items=[])
@@ -331,7 +334,7 @@ class ExecutionService:
 
             res: ExecutionResultItem = await executor.execute_test(
                 endpoint_path=endpoint.path,
-                http_method=endpoint.http_method,
+                http_method=endpoint.method,
                 test_case=tc_item,
                 auth_token_override=request.auth_token_override,
             )

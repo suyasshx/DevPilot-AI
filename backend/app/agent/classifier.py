@@ -60,7 +60,33 @@ class FailureTaxonomyClassifier:
         err_type_lower = (error_type or "").lower()
         err_msg_lower = (error_message or "").lower()
 
-        # 2. Infrastructure Failure
+        # 2. Generation Error (checked before infrastructure: these never reach the network)
+        # Malformed JSON, Pydantic validation failure on test case itself
+        if (
+            "generation" in err_type_lower
+            or "pydantic" in err_type_lower
+            or "json_decode" in err_type_lower
+            or "syntax" in err_type_lower
+        ):
+            return FailureClassification(
+                category="generation_error",
+                confidence=0.95,
+                reason=f"LLM generated an invalid test schema: {error_message}",
+                recommended_action="Trigger self-repair retry loop with explicit schema correction instructions.",
+                is_failure=True,
+            )
+
+        # 3. Invalid Test Case flagged before execution (no HTTP response is expected)
+        if "invalid_test" in err_type_lower:
+            return FailureClassification(
+                category="invalid_test",
+                confidence=0.92,
+                reason=f"Test case definition is invalid or ungrounded: {error_message}",
+                recommended_action="Reject test case or revise assertions against OpenAPI specification.",
+                is_failure=True,
+            )
+
+        # 4. Infrastructure Failure
         # Network unreachable, connect error, socket error, timeout
         if (
             "connect" in err_type_lower
@@ -78,23 +104,7 @@ class FailureTaxonomyClassifier:
                 is_failure=True,
             )
 
-        # 3. Generation Error
-        # Malformed JSON, Pydantic validation failure on test case itself
-        if (
-            "generation" in err_type_lower
-            or "pydantic" in err_type_lower
-            or "json_decode" in err_type_lower
-            or "syntax" in err_type_lower
-        ):
-            return FailureClassification(
-                category="generation_error",
-                confidence=0.95,
-                reason=f"LLM generated an invalid test schema: {error_message}",
-                recommended_action="Trigger self-repair retry loop with explicit schema correction instructions.",
-                is_failure=True,
-            )
-
-        # 4. Execution Error (Unhandled Server Crash)
+        # 5. Execution Error (Unhandled Server Crash)
         # Server returned 500, 502, 503, 504 and expected status was NOT a 5xx
         if actual_status in (500, 502, 503, 504) and expected_status not in (500, 502, 503, 504):
             return FailureClassification(
@@ -108,9 +118,9 @@ class FailureTaxonomyClassifier:
                 is_failure=True,
             )
 
-        # 5. Invalid Test Case
-        # Test expected something illogical, missing required path param, or invalid status code
-        if "invalid_test" in err_type_lower or not (100 <= expected_status <= 599):
+        # 6. Invalid Test Case
+        # Test expected an impossible status code
+        if not (100 <= expected_status <= 599):
             return FailureClassification(
                 category="invalid_test",
                 confidence=0.92,
@@ -119,7 +129,7 @@ class FailureTaxonomyClassifier:
                 is_failure=True,
             )
 
-        # 6. Contract Violation
+        # 7. Contract Violation
         # Endpoint returned a response that violates API contract
         # E.g. client sent malformed body, expected 400/422, but server accepted it and returned 200/201 (business rule breach)
         # Or server returned undocumented status code

@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Optional, Set
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from ..models.spec import ApiEndpoint
+from ..models.spec import ApiEndpoint, ApiSpecification
 from ..models.test_case import TestCase
 from ..schemas.test_case import (
     GeneratedTestCaseItem,
@@ -71,11 +71,16 @@ class TestGenerationService:
         endpoint = await db.get(ApiEndpoint, request.endpoint_id)
         if not endpoint:
             raise GenerationServiceError(f"Endpoint with ID '{request.endpoint_id}' not found.")
+        # Endpoints belong to a project through their specification.
+        spec = await db.get(ApiSpecification, endpoint.spec_id)
+        if not spec:
+            raise GenerationServiceError("Endpoint specification not found.")
+        project_id = spec.project_id
 
         # 2. Retrieve Grounding Knowledge via RAG
         context = await self.retriever.retrieve_context(
             db=db,
-            project_id=endpoint.project_id,
+            project_id=project_id,
             endpoint_path=endpoint.path,
             method=endpoint.method,
             testing_objective=request.testing_objective,
@@ -245,7 +250,7 @@ class TestGenerationService:
             refs = tc.source_references if tc.source_references else context.source_references
 
             db_test = TestCase(
-                project_id=endpoint.project_id,
+                project_id=project_id,
                 endpoint_id=endpoint.id,
                 test_id_code=tc.test_id_code,
                 name=tc.name,
@@ -276,7 +281,7 @@ class TestGenerationService:
         response_models = [TestCaseResponse.model_validate(r) for r in persisted_records]
 
         return GenerationSessionResponse(
-            project_id=endpoint.project_id,
+            project_id=project_id,
             endpoint_id=endpoint.id,
             endpoint_path=endpoint.path,
             http_method=endpoint.method,

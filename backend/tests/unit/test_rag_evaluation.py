@@ -10,7 +10,8 @@ from app.rag.retriever import RAGRetriever
 from app.rag.evaluation import RetrievalEvaluator
 from app.services.spec_service import spec_service
 
-WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# tests/<unit|integration>/file.py -> repository root is three levels up
+WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 
 @pytest.mark.asyncio

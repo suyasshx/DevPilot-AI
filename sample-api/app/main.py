@@ -2,7 +2,9 @@
 DevPilot AI - Sample Target E-Commerce API Main Application.
 """
 
-from fastapi import FastAPI, status
+import os
+
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from .routes import (
@@ -26,14 +28,33 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
-# CORS configuration
+# CORS: explicit origins only (comma-separated SAMPLE_API_CORS_ORIGINS). The DevPilot backend
+# calls this API server-to-server, so browsers only need access from local tooling.
+_cors_origins = [
+    o.strip()
+    for o in os.environ.get("SAMPLE_API_CORS_ORIGINS", "http://localhost:3000,http://localhost:5173").split(",")
+    if o.strip() and o.strip() != "*"
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    if not request.url.path.startswith(("/docs", "/redoc")):
+        response.headers.setdefault(
+            "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        )
+    return response
 
 # Register routers
 app.include_router(auth_routes.router)

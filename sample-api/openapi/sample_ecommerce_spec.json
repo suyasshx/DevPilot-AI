@@ -102,8 +102,17 @@
           },
           "422": {
             "description": "Validation error"
+          },
+          "403": {
+            "description": "Only administrators may create admin/auditor accounts"
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/users/{user_id}": {
@@ -112,7 +121,7 @@
           "Users"
         ],
         "summary": "Retrieve user profile by ID",
-        "description": "Fetch user details by their ID.",
+        "description": "Fetch user details by ID. Users may view only their own profile; administrators may view any profile. Other users' profiles return 404.",
         "operationId": "get_user_by_id_users__user_id__get",
         "parameters": [
           {
@@ -161,8 +170,23 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/products": {
@@ -315,8 +339,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator privileges required"
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/admin/defects/toggle": {
@@ -357,8 +399,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator privileges required"
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/admin/reset": {
@@ -381,8 +441,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator privileges required"
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/": {

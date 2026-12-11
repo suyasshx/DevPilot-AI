@@ -375,16 +375,15 @@ export const WorkflowLaunchView: React.FC<WorkflowLaunchViewProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', gap: '10px' }}>
-                  <a
-                    href={api.getReportHtmlUrl(project.id, executionResult.run_uuid)}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => api.openReport(project.id, executionResult.run_uuid, 'view').catch((e) => alert(e.message))}
                     className="btn btn-outline"
                     style={{ fontSize: '0.8rem', padding: '6px 12px' }}
                   >
                     <ExternalLink size={14} />
                     <span>View HTML Report</span>
-                  </a>
+                  </button>
                   <button
                     onClick={() => onRunFinished(executionResult.run_uuid)}
                     className="btn btn-primary"

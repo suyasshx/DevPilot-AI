@@ -5,7 +5,7 @@ DevPilot AI - Authentication Route: POST /auth/login
 from fastapi import APIRouter, HTTPException, status
 from ..models import LoginRequest, TokenResponse, ErrorResponse
 from ..database import db
-from ..auth import create_access_token
+from ..auth import create_access_token, verify_password
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -32,7 +32,9 @@ def login(payload: LoginRequest) -> TokenResponse:
             matched_user = user
             break
 
-    if not matched_user or matched_user["password"] != payload.password:
+    # verify_password always runs bcrypt, so unknown usernames take the same time.
+    password_ok = verify_password(payload.password, matched_user.get("password_hash") if matched_user else None)
+    if not matched_user or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",

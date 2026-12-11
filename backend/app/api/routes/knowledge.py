@@ -3,12 +3,14 @@ DevPilot AI - Knowledge Base & RAG Retrieval API Routes.
 """
 
 import json
-from typing import List
+import logging
+from typing import List, Optional
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
 from ...db.session import get_db
+from ...core.config import settings
 from ...models.project import Project
 from ...models.knowledge import KnowledgeDocument, DocumentChunk
 from ..dependencies import get_project_or_404
@@ -21,6 +23,11 @@ from ...schemas.knowledge import (
 )
 from ...rag.retriever import rag_retriever
 from ...rag.evaluation import retrieval_evaluator
+
+logger = logging.getLogger(__name__)
+
+ALLOWED_DOC_TYPES = {"qa_guideline", "bug_report", "auth_rule"}
+MAX_BENCHMARK_FILE_BYTES = 1 * 1024 * 1024
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["Knowledge Base & RAG"])
 
@@ -42,9 +49,28 @@ async def upload_knowledge_document(
     Ingest a QA guideline (Markdown) or synthetic bug report (JSON).
     Normalizes text, chunks content, generates embeddings, and indexes in vector database.
     """
-    content_bytes = await file.read()
-    raw_text = content_bytes.decode("utf-8")
-    doc_title = title or file.filename or "Untitled Document"
+    if doc_type not in ALLOWED_DOC_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"doc_type must be one of: {', '.join(sorted(ALLOWED_DOC_TYPES))}.",
+        )
+    if title is not None and len(title) > 200:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Title is too long.")
+
+    # Read at most limit+1 bytes so an oversized upload can't exhaust memory.
+    content_bytes = await file.read(settings.MAX_KNOWLEDGE_FILE_SIZE_BYTES + 1)
+    if len(content_bytes) > settings.MAX_KNOWLEDGE_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="File exceeds the maximum allowed size.",
+        )
+    try:
+        raw_text = content_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File content must be valid UTF-8 text.")
+    # Keep only the base name of the client-supplied filename and cap its length.
+    safe_filename = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1][:200] or None
+    doc_title = title or safe_filename or "Untitled Document"
 
     doc = await rag_retriever.ingest_document(
         db=db,
@@ -52,7 +78,7 @@ async def upload_knowledge_document(
         title=doc_title,
         doc_type=doc_type,
         raw_text=raw_text,
-        source_uri=file.filename,
+        source_uri=safe_filename,
     )
 
     # Count generated chunks
@@ -168,8 +194,18 @@ async def evaluate_rag_retrieval(
     against a benchmark query set.
     """
     if benchmark_file:
-        content = await benchmark_file.read()
-        benchmark_items = json.loads(content.decode("utf-8"))
+        content = await benchmark_file.read(MAX_BENCHMARK_FILE_BYTES + 1)
+        if len(content) > MAX_BENCHMARK_FILE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Benchmark file exceeds the maximum allowed size.",
+            )
+        try:
+            benchmark_items = json.loads(content.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Benchmark file must be valid UTF-8 JSON.")
+        if not isinstance(benchmark_items, list):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Benchmark file must contain a JSON list.")
     else:
         # Default built-in benchmark
         from pathlib import Path

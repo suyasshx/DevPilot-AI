@@ -1,19 +1,24 @@
-fastapi>=0.110.0,<0.120.0
-uvicorn[standard]>=0.28.0,<0.35.0
-pydantic>=2.6.0,<3.0.0
-pydantic-settings>=2.2.0,<3.0.0
-sqlalchemy>=2.0.28,<2.1.0
-alembic>=1.13.0,<2.0.0
-aiosqlite>=0.20.0
-asyncpg>=0.29.0
-pyyaml>=6.0.1
-httpx>=0.27.0,<0.29.0
-pytest>=8.0.0,<9.0.0
-pytest-asyncio>=0.23.0,<0.26.0
-pytest-cov>=6.0.0
-python-multipart>=0.0.9
-pgvector>=0.2.5
-email-validator>=2.1.0
-langgraph>=0.2.0,<2.0.0
-jinja2>=3.1.0,<4.0.0
-numpy>=1.26.0,<3.0.0
+# Runtime dependencies for the DevPilot AI backend.
+# Test/dev tooling lives in requirements-dev.txt.
+fastapi>=0.165.0,<0.166.0
+starlette>=1.10.0,<2.0.0
+uvicorn[standard]>=0.55.0,<0.56.0
+pydantic>=2.14.4,<3.0.0
+pydantic-settings>=2.16.3,<3.0.0
+sqlalchemy[asyncio]>=2.1.9,<2.2.0
+alembic>=1.20.1,<2.0.0
+aiosqlite>=0.22.1,<0.23.0
+# PostgreSQL driver (only used when DATABASE_URL points at PostgreSQL)
+asyncpg>=0.32.0,<0.33.0
+pyyaml>=6.0.4,<7.0.0
+httpx>=0.29.0,<0.30.0
+python-multipart>=0.0.34,<0.1.0
+email-validator>=2.4.0,<3.0.0
+langgraph>=1.2.24,<2.0.0
+jinja2>=3.1.6,<4.0.0
+numpy>=2.2.6,<3.0.0
+# Authentication
+bcrypt>=5.0.0,<6.0.0
+pyjwt>=2.15.1,<3.0.0
+# Optional shared rate-limit store (used when REDIS_URL is set)
+redis>=8.2.0,<9.0.0

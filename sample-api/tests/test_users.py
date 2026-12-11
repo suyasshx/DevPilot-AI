@@ -2,6 +2,7 @@
 DevPilot AI - User Management Tests (POST /users, GET /users/{user_id})
 """
 
+from typing import Dict
 import httpx
 
 
@@ -74,9 +75,9 @@ def test_create_user_short_password(client: httpx.Client) -> None:
     assert response.status_code == 422
 
 
-def test_get_user_by_id_success(client: httpx.Client) -> None:
-    """Test retrieving existing user by ID."""
-    response = client.get("/users/1")
+def test_get_user_by_id_success(client: httpx.Client, user_auth_headers: Dict[str, str]) -> None:
+    """Test retrieving own user profile by ID."""
+    response = client.get("/users/1", headers=user_auth_headers)
     assert response.status_code == 200
     data = response.json()
     assert data["id"] == 1
@@ -84,14 +85,14 @@ def test_get_user_by_id_success(client: httpx.Client) -> None:
     assert "password" not in data
 
 
-def test_get_user_by_id_not_found(client: httpx.Client) -> None:
+def test_get_user_by_id_not_found(client: httpx.Client, admin_auth_headers: Dict[str, str]) -> None:
     """Test that requesting non-existent user returns 404 in clean mode."""
-    response = client.get("/users/99999")
+    response = client.get("/users/99999", headers=admin_auth_headers)
     assert response.status_code == 404
     assert "not found" in response.json()["detail"].lower()
 
 
-def test_get_user_by_id_invalid_type(client: httpx.Client) -> None:
+def test_get_user_by_id_invalid_type(client: httpx.Client, user_auth_headers: Dict[str, str]) -> None:
     """Test path parameter type validation when non-integer is passed."""
-    response = client.get("/users/not_an_integer")
+    response = client.get("/users/not_an_integer", headers=user_auth_headers)
     assert response.status_code == 422

@@ -2,6 +2,7 @@
 DevPilot AI - OpenAPI Specification and Endpoint Routes.
 """
 
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +17,8 @@ from ...ingestion.openapi_parser import OpenAPIValidationError
 from ...models.project import Project
 from ..dependencies import get_project_or_404
 from ...core.config import settings
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["API Specifications"])
 
@@ -35,7 +38,8 @@ async def upload_specification(
     Upload an OpenAPI 3.0/3.1 JSON or YAML specification.
     Validates structure, dereferences internal components, extracts endpoints, and persists metadata.
     """
-    content_bytes = await file.read()
+    # Read at most limit+1 bytes so an oversized upload can't exhaust memory.
+    content_bytes = await file.read(settings.MAX_SPEC_FILE_SIZE_BYTES + 1)
     if len(content_bytes) > settings.MAX_SPEC_FILE_SIZE_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -61,10 +65,11 @@ async def upload_specification(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"OpenAPI validation error: {str(val_err)}",
         )
-    except Exception as exc:
+    except Exception:
+        logger.exception("Specification ingestion failed for project %s", project.id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal specification ingestion error: {str(exc)}",
+            detail="Internal specification ingestion error.",
         )
 
     spec_resp = ApiSpecificationResponse(
@@ -124,10 +129,10 @@ async def list_specifications(
     summary="List extracted endpoints with filters",
 )
 async def list_endpoints(
-    spec_id: Optional[str] = Query(None, description="Filter by specification ID"),
-    path: Optional[str] = Query(None, description="Substring search on endpoint path"),
-    method: Optional[str] = Query(None, description="HTTP method filter: GET, POST, etc."),
-    tag: Optional[str] = Query(None, description="Tag filter, e.g. Authentication, Orders"),
+    spec_id: Optional[str] = Query(None, max_length=36, description="Filter by specification ID"),
+    path: Optional[str] = Query(None, max_length=500, description="Substring search on endpoint path"),
+    method: Optional[str] = Query(None, max_length=10, description="HTTP method filter: GET, POST, etc."),
+    tag: Optional[str] = Query(None, max_length=100, description="Tag filter, e.g. Authentication, Orders"),
     project: Project = Depends(get_project_or_404),
     db: AsyncSession = Depends(get_db),
 ) -> List[ApiEndpointResponse]:

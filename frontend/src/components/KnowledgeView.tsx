@@ -333,7 +333,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                     </div>
 
                     <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      {doc.chunk_count ? `${doc.chunk_count} vector chunks indexed` : 'Embedded in vector database'}
+                      {doc.chunks_count ? `${doc.chunks_count} vector chunks indexed` : 'Embedded in vector database'}
                     </div>
                   </div>
                 ))}
@@ -366,11 +366,11 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                       Retrieved Chunk #{idx + 1}
                     </span>
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                      Relevance Distance: {item.distance ? item.distance.toFixed(4) : 'N/A'}
+                      Relevance: {typeof item.relevance_score === 'number' ? item.relevance_score.toFixed(4) : 'N/A'}
                     </span>
                   </div>
                   <p style={{ fontSize: '0.82rem', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-                    {item.content}
+                    {item.chunk_text}
                   </p>
                 </div>
               ))}

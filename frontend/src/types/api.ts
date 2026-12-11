@@ -35,7 +35,7 @@ export interface KnowledgeDocument {
   project_id: string;
   title: string;
   doc_type: string;
-  chunk_count?: number;
+  chunks_count?: number;
   created_at?: string;
 }
 

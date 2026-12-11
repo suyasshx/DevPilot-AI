@@ -8,6 +8,8 @@ import {
   PlusCircle,
   CheckCircle2,
   FolderGit2,
+  LogOut,
+  UserCog,
 } from 'lucide-react';
 import { Project } from '../types/api';
 
@@ -18,6 +20,9 @@ interface SidebarProps {
   selectedProject: Project | null;
   onSelectProject: (p: Project) => void;
   onOpenNewProjectModal: () => void;
+  username?: string;
+  onLogout?: () => void;
+  onOpenAccount?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -27,6 +32,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   selectedProject,
   onSelectProject,
   onOpenNewProjectModal,
+  username,
+  onLogout,
+  onOpenAccount,
 }) => {
   const navItems = [
     { id: 'overview', label: 'Overview', icon: Layers },
@@ -143,6 +151,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--accent-green-bright)' }} className="animate-pulse" />
           <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>System Operational</span>
         </div>
+        {onLogout && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginTop: '12px' }}>
+            <button
+              id="btn-open-account"
+              type="button"
+              title="Account & security"
+              onClick={onOpenAccount}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.78rem', padding: 0 }}
+            >
+              <UserCog size={14} style={{ flexShrink: 0 }} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{username}</span>
+            </button>
+            <button
+              id="btn-logout"
+              type="button"
+              onClick={onLogout}
+              className="btn btn-outline"
+              style={{ padding: '4px 10px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', gap: '6px' }}
+            >
+              <LogOut size={14} /> Sign out
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );

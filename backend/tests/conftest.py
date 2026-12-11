@@ -18,10 +18,20 @@ if BACKEND_DIR not in sys.path:
 from app.main import app
 from app.models import Base
 from app.db.session import get_db
+from app.core.middleware import rate_limiter
 
-# Isolated test engine using in-memory SQLite
-TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
-test_engine = create_async_engine(TEST_DB_URL, echo=False)
+TEST_USER_PASSWORD = "Test-Passw0rd!"
+
+# Isolated test engine: in-memory SQLite by default. Set TEST_DATABASE_URL to run the
+# suite against PostgreSQL (e.g. postgresql+asyncpg://user:pass@localhost:5432/devpilot_test).
+TEST_DB_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+if TEST_DB_URL.startswith("sqlite"):
+    test_engine = create_async_engine(TEST_DB_URL, echo=False)
+else:
+    from sqlalchemy.pool import NullPool
+
+    # NullPool: each asyncio.run() in the fixtures gets a fresh event loop.
+    test_engine = create_async_engine(TEST_DB_URL, echo=False, poolclass=NullPool)
 test_session_factory = async_sessionmaker(
     bind=test_engine,
     class_=AsyncSession,
@@ -73,7 +83,22 @@ def client(sample_spec_content: str) -> Generator[TestClient, None, None]:
 
     asyncio.run(_init())
 
+    rate_limiter.reset()
     with TestClient(app, raise_server_exceptions=False) as c:
+        # All non-auth API routes require login: register a user and send its token by default.
+        resp = c.post(
+            "/api/v1/auth/register",
+            json={"email": "owner@example.com", "username": "owner", "password": TEST_USER_PASSWORD},
+        )
+        assert resp.status_code == 201, resp.text
+        c.headers["Authorization"] = f"Bearer {resp.json()['access_token']}"
         yield c
 
     app.dependency_overrides.clear()
+    rate_limiter.reset()
+
+    async def _drop() -> None:
+        async with test_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+    asyncio.run(_drop())

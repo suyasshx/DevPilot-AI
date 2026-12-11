@@ -2,13 +2,13 @@
 DevPilot AI - Test Generation and Test Case Management API Routes.
 """
 
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 
 from ...db.session import get_db
-from ...models.project import Project
 from ...models.test_case import TestCase
 from ...schemas.test_case import (
     TestGenerationRequest,
@@ -17,8 +17,16 @@ from ...schemas.test_case import (
     TestCaseUpdateRequest,
 )
 from ...services.generation_service import generation_service, GenerationServiceError
+from ..dependencies import get_endpoint_in_project, get_project_or_404
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["Test Generation & Test Cases"])
+logger = logging.getLogger(__name__)
+
+# Every route requires the caller to own (or administer) {project_id}.
+router = APIRouter(
+    prefix="/projects/{project_id}",
+    tags=["Test Generation & Test Cases"],
+    dependencies=[Depends(get_project_or_404)],
+)
 
 
 @router.post(
@@ -37,9 +45,11 @@ async def generate_test_cases(
     Performs RAG retrieval, LLM generation, Pydantic validation with self-repair,
     OpenAPI contract validation, deduplication, and database persistence.
     """
-    project = await db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project '{project_id}' not found.")
+    # The endpoint must belong to this project, otherwise a user could generate
+    # tests into (and read data from) another user's project.
+    endpoint = await get_endpoint_in_project(db, project_id, request.endpoint_id)
+    if not endpoint:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Endpoint not found.")
 
     try:
         session_result = await generation_service.generate_test_cases(
@@ -49,10 +59,11 @@ async def generate_test_cases(
         return session_result
     except GenerationServiceError as err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
-    except Exception as err:
+    except Exception:
+        logger.exception("Test generation failed for project %s", project_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Test generation failed: {str(err)}",
+            detail="Test generation failed.",
         )
 
 
@@ -63,8 +74,8 @@ async def generate_test_cases(
 )
 async def list_test_cases(
     project_id: str,
-    endpoint_id: Optional[str] = Query(None, description="Filter by API endpoint UUID"),
-    category: Optional[str] = Query(None, description="Filter by category (positive, negative, etc.)"),
+    endpoint_id: Optional[str] = Query(None, max_length=36, description="Filter by API endpoint UUID"),
+    category: Optional[str] = Query(None, max_length=50, description="Filter by category (positive, negative, etc.)"),
     is_approved: Optional[bool] = Query(None, description="Filter by approval status"),
     requires_review: Optional[bool] = Query(None, description="Filter by review requirement"),
     is_active: bool = Query(True, description="Filter active test cases"),

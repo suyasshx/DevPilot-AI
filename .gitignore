@@ -68,6 +68,7 @@ pnpm-debug.log*
 *.sqlite3
 devpilot.db
 data/
+backups/
 
 # --- Logs & Runtime State ---
 *.log

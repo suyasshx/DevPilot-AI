@@ -4,7 +4,8 @@ DevPilot AI - Test Execution, Results, Telemetry, and Evaluation Pydantic Schema
 
 from typing import List, Dict, Any, Optional
 from datetime import datetime
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+from .validators import validate_target_url
 
 
 class ExecutionLogResponse(BaseModel):
@@ -103,12 +104,19 @@ class TestRunRerunRequest(BaseModel):
     )
     target_base_url: Optional[str] = Field(
         default=None,
+        max_length=2048,
         description="Optional target base URL override for the rerun session.",
     )
     auth_token_override: Optional[str] = Field(
         default=None,
+        max_length=4096,
         description="Optional authorization bearer token override.",
     )
+
+    @field_validator("target_base_url")
+    @classmethod
+    def _check_url(cls, v: Optional[str]) -> Optional[str]:
+        return validate_target_url(v) if v is not None else v
 
 
 class PaginatedTestRunsResponse(BaseModel):

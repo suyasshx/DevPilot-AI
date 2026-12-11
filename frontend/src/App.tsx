@@ -6,14 +6,19 @@ import { KnowledgeView } from './components/KnowledgeView';
 import { WorkflowLaunchView } from './components/WorkflowLaunchView';
 import { RunsView } from './components/RunsView';
 import { ProjectModal } from './components/ProjectModal';
-import { api } from './services/api';
+import { AuthView } from './components/AuthView';
+import { AccountModal } from './components/AccountModal';
+import { api, auth, AuthUser, UNAUTHORIZED_EVENT } from './services/api';
 import { Project, ApiSpecification, ApiEndpoint, KnowledgeDocument, TestRun } from './types/api';
 
 export function App() {
+  // undefined = still checking the stored session, null = signed out
+  const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('overview');
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
 
   // Project Artifacts State
   const [specs, setSpecs] = useState<ApiSpecification[]>([]);
@@ -25,10 +30,45 @@ export function App() {
   const [workflowEndpoint, setWorkflowEndpoint] = useState<ApiEndpoint | null>(null);
   const [targetRunId, setTargetRunId] = useState<string | null>(null);
 
-  // Initial Load of Projects
+  const resetWorkspace = () => {
+    setProjects([]);
+    setSelectedProject(null);
+    setSpecs([]);
+    setEndpoints([]);
+    setDocuments([]);
+    setRuns([]);
+    setWorkflowEndpoint(null);
+    setTargetRunId(null);
+    setCurrentTab('overview');
+  };
+
+  // Restore an existing session, and drop back to the sign-in screen whenever the API says 401.
   useEffect(() => {
-    loadProjects();
+    // Password-reset / email-confirmation links always open the sign-in screen.
+    const isAccountLink = ['/reset-password', '/verify-email'].includes(window.location.pathname);
+    if (isAccountLink) {
+      setUser(null);
+    } else {
+      auth.me().then(setUser).catch(() => setUser(null));
+    }
+    const onUnauthorized = () => {
+      resetWorkspace();
+      setUser(null);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
+
+  const handleLogout = () => {
+    auth.logout();
+    resetWorkspace();
+    setUser(null);
+  };
+
+  // Load projects once signed in
+  useEffect(() => {
+    if (user) loadProjects();
+  }, [user]);
 
   const loadProjects = async () => {
     try {
@@ -84,6 +124,10 @@ export function App() {
     setCurrentTab('runs');
   };
 
+  if (user === null) {
+    return <AuthView onAuthenticated={setUser} />;
+  }
+
   if (!selectedProject) {
     return (
       <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-base)' }}>
@@ -109,6 +153,9 @@ export function App() {
           setTargetRunId(null);
         }}
         onOpenNewProjectModal={() => setIsNewProjectModalOpen(true)}
+        username={user?.username}
+        onLogout={handleLogout}
+        onOpenAccount={() => setIsAccountModalOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -161,6 +208,19 @@ export function App() {
           />
         )}
       </main>
+
+      {user && (
+        <AccountModal
+          isOpen={isAccountModalOpen}
+          user={user}
+          onClose={() => setIsAccountModalOpen(false)}
+          onSignedOutEverywhere={() => {
+            setIsAccountModalOpen(false);
+            resetWorkspace();
+            setUser(null);
+          }}
+        />
+      )}
 
       {/* New Project Modal */}
       <ProjectModal

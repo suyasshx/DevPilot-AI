@@ -1,0 +1,27 @@
+# Keep secrets, local state and build junk out of Docker build contexts.
+.git
+.github
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+data/
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.coverage
+**/htmlcov
+**/.venv
+**/venv
+**/node_modules
+frontend/dist
+backend/tests
+sample-api/tests
+**/requirements-dev.txt
+backups/
