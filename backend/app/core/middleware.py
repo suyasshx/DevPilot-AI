@@ -29,6 +29,9 @@ class FixedWindowRateLimiter:
     """
 
     def __init__(self, window_seconds: int = 60, max_keys: int = 100_000) -> None:
+        # Wall-clock time so windows line up across workers/servers sharing Redis.
+        # Replaceable so tests can pin time instead of racing a window boundary.
+        self.clock = time.time
         self.window_seconds = window_seconds
         self.max_keys = max_keys
         self._lock = threading.Lock()
@@ -53,7 +56,7 @@ class FixedWindowRateLimiter:
 
     async def hit(self, bucket: str, client: str, limit: int) -> Tuple[bool, int, int]:
         """Register a request. Returns (allowed, remaining, seconds_until_reset)."""
-        now = time.time()
+        now = self.clock()
         window = int(now // self.window_seconds)
         reset_in = max(1, math.ceil((window + 1) * self.window_seconds - now))
 

@@ -347,6 +347,15 @@ def test_yaml_alias_bomb_rejected_quickly() -> None:
 # Headers, CORS, rate limiting, errors, configuration
 # ---------------------------------------------------------------------------
 
+@pytest.fixture
+def frozen_rate_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the limiter clock mid-window so a test can't straddle a minute boundary."""
+    monkeypatch.setattr(rate_limiter, "clock", lambda: 1_800_000_030.0)
+    rate_limiter.reset()
+    yield
+    rate_limiter.reset()
+
+
 def test_security_headers_present(client: TestClient) -> None:
     resp = client.get(f"{API}/projects")
     h = resp.headers
@@ -367,7 +376,7 @@ def test_cors_only_allows_configured_origins(client: TestClient) -> None:
     assert "access-control-allow-origin" not in evil.headers
 
 
-def test_login_is_rate_limited(client: TestClient) -> None:
+def test_login_is_rate_limited(client: TestClient, frozen_rate_window: None) -> None:
     rate_limiter.reset()
     codes = [
         client.post(f"{API}/auth/login", json={"email": "owner@example.com", "password": "Wrong-pass-1"}).status_code
@@ -380,7 +389,7 @@ def test_login_is_rate_limited(client: TestClient) -> None:
     rate_limiter.reset()
 
 
-def test_general_rate_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_general_rate_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch, frozen_rate_window: None) -> None:
     rate_limiter.reset()
     monkeypatch.setattr(settings, "RATE_LIMIT_DEFAULT_PER_MINUTE", 3)
     codes = [client.get(f"{API}/projects").status_code for _ in range(4)]
@@ -388,7 +397,7 @@ def test_general_rate_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch)
     rate_limiter.reset()
 
 
-def test_spoofed_forwarding_headers_ignored_by_default(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spoofed_forwarding_headers_ignored_by_default(client: TestClient, monkeypatch: pytest.MonkeyPatch, frozen_rate_window: None) -> None:
     rate_limiter.reset()
     monkeypatch.setattr(settings, "RATE_LIMIT_DEFAULT_PER_MINUTE", 2)
     codes = [client.get(f"{API}/projects", headers={"X-Real-IP": f"10.0.0.{i}"}).status_code for i in range(3)]

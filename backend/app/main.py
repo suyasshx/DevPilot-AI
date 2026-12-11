@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from .core.config import settings
 from .core.logging import RequestLoggingMiddleware, configure_logging
 from .core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, rate_limiter
-from .db.session import check_database, init_db
+from .db.session import check_database, engine, init_db
 from .api.router import api_router
 
 logger = logging.getLogger(__name__)
@@ -26,8 +26,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Development/test convenience. Production applies Alembic migrations before start.
         await init_db()
     await rate_limiter.startup()
-    yield
-    await rate_limiter.shutdown()
+    try:
+        yield
+    finally:
+        await rate_limiter.shutdown()
+        # Close pooled database connections cleanly on shutdown (worker restarts, deploys).
+        await engine.dispose()
 
 
 app = FastAPI(
