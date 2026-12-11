@@ -24,7 +24,9 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 _CONTRACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
-_COUNT_LIKE = re.compile(r"(quantity|qty|count|amount|units)", re.IGNORECASE)
+# Fields that count things (never below zero). Money-like names such as "amount" are left
+# out: refunds and adjustments can be negative, so only an explicit minimum bounds them.
+_COUNT_LIKE = re.compile(r"(quantity|qty|count|units)", re.IGNORECASE)
 _LOGIN_LIKE = re.compile(r"(login|signin|sign-in|token)", re.IGNORECASE)
 NO_AUTH_HEADER = {"Authorization": ""}  # empty value: the executor won't inject a token
 
@@ -89,6 +91,16 @@ def _node_count(value: Any) -> int:
     return count(value)
 
 
+def _within_budget(value: Any, budget: List[int]) -> Any:
+    """A spec-supplied example/default/enum value, or None if it would blow the size budget."""
+    size = _node_count(value)
+    if size > budget[0]:
+        budget[0] = 0
+        return None
+    budget[0] -= size - 1
+    return value
+
+
 def sample_value_checked(schema: Dict[str, Any], name: str = "", unique: str = "") -> Tuple[Any, bool]:
     """Like sample_value, and also says whether every minItems could be honoured.
 
@@ -96,10 +108,15 @@ def sample_value_checked(schema: Dict[str, Any], name: str = "", unique: str = "
     than MAX_SAMPLE_NODES (a hostile or very demanding spec), arrays fall back to at most
     MAX_ARRAY_ITEMS items and the result is reported as incomplete.
     """
-    value = _sample(schema, name, unique, 0, True)
-    if _node_count(value) <= MAX_SAMPLE_NODES:
+    budget = [MAX_SAMPLE_NODES]
+    value = _sample(schema, name, unique, 0, True, budget)
+    if budget[0] > 0 and _node_count(value) <= MAX_SAMPLE_NODES:
         return value, True
-    return _sample(schema, name, unique, 0, False), False
+    # Fallback: short arrays, and a hard budget on values created (deep or wide schemas).
+    value = _sample(schema, name, unique, 0, False, [MAX_SAMPLE_NODES])
+    if _node_count(value) > MAX_SAMPLE_NODES:  # short arrays still multiply when deeply nested
+        value = {} if isinstance(value, dict) else None
+    return value, False
 
 
 def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "") -> Any:
@@ -111,21 +128,23 @@ def sample_value(schema: Dict[str, Any], name: str = "", unique: str = "") -> An
     return sample_value_checked(schema, name, unique)[0]
 
 
-def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_min_items: bool) -> Any:
+def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_min_items: bool,
+            budget: List[int]) -> Any:
     schema = _non_null(schema or {})
-    if _depth > MAX_DEPTH:
+    if _depth > MAX_DEPTH or budget[0] <= 0:
         return None
+    budget[0] -= 1
     if "examples" in schema and schema["examples"]:
-        value = schema["examples"][0]
+        value = _within_budget(schema["examples"][0], budget)
         if unique and isinstance(value, str) and name.lower() in ("email", "username", "login"):
             return _uniquify(value, name, unique)
         return value
     if "example" in schema:
-        return schema["example"]
+        return _within_budget(schema["example"], budget)
     if "default" in schema and schema["default"] is not None:
-        return schema["default"]
+        return _within_budget(schema["default"], budget)
     if schema.get("enum"):
-        return schema["enum"][0]
+        return _within_budget(schema["enum"][0], budget)
 
     kind = schema.get("type")
     if kind == "string":
@@ -163,7 +182,7 @@ def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_m
         if count > MAX_SAMPLE_NODES:
             # Can never fit the payload budget; signal the caller to fall back.
             return [None] * (MAX_SAMPLE_NODES + 1)
-        item = _sample(schema.get("items", {}), name, unique, _depth + 1, honor_min_items)
+        item = _sample(schema.get("items", {}), name, unique, _depth + 1, honor_min_items, budget)
         return [item for _ in range(count)]
     if kind == "object" or "properties" in schema:
         props = schema.get("properties", {})
@@ -172,7 +191,7 @@ def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_m
         for prop, prop_schema in list(props.items())[:MAX_OBJECT_PROPERTIES]:
             ps = _non_null(prop_schema)
             if prop in required or any(k in ps for k in ("examples", "example", "default")):
-                result[prop] = _sample(prop_schema, prop, unique, _depth + 1, honor_min_items)
+                result[prop] = _sample(prop_schema, prop, unique, _depth + 1, honor_min_items, budget)
         return result
     return "sample"
 
@@ -462,11 +481,9 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
             refs=[b["id"] for b in known_bugs][:3] or ["OpenAPI contract"], priority="medium")
 
     if not body_complete:
-        # The contract demands more array items than we generate; a reviewer should confirm.
-        for case in cases:
-            if case["category"] == "positive":
-                case["requires_review"] = True
-                case["description"] += " Arrays were shortened to keep the payload small, so check minItems."
+        # The contract demands a bigger payload than we will build, so a request we expect to
+        # succeed can't be produced honestly. Drop those cases instead of reporting false failures.
+        cases = [c for c in cases if c["expected_status"] != success_code]
 
     # Only the requested categories, even if that leaves nothing (e.g. no security tests
     # apply to a public endpoint): never substitute a test the caller didn't ask for.

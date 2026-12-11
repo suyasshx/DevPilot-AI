@@ -226,7 +226,7 @@ def test_array_samples_respect_min_and_max_items() -> None:
     assert sample_value_checked({"type": "array", "minItems": 10**9, "items": ints})[1] is False
 
 
-def test_positive_case_flagged_when_min_items_cannot_be_met() -> None:
+def test_happy_path_dropped_when_min_items_cannot_be_met() -> None:
     contract = {
         "method": "POST", "path": "/batches", "auth_required": False,
         "declared_responses": {"201": {}, "422": {}},
@@ -234,11 +234,53 @@ def test_positive_case_flagged_when_min_items_cannot_be_met() -> None:
             "rows": {"type": "array", "minItems": 10**6, "items": {"type": "integer"}}}},
         "parameters": [],
     }
-    positive = next(c for c in synthesize_test_cases(contract, ALL) if c["category"] == "positive")
-    assert positive["requires_review"] is True
+    cases = synthesize_test_cases(contract, ALL)
+    # A request expected to succeed can't be built honestly, so none is sent.
+    assert cases and all(c["expected_status"] != 201 for c in cases)
 
 
 def test_only_requested_categories_are_returned() -> None:
     # POST /users is public, so no security test applies; nothing else may stand in for it.
     assert synthesize_test_cases(_contract("POST", "/users"), ["security"]) == []
     assert {c["category"] for c in synthesize_test_cases(_contract("POST", "/orders"), ["security"])} == {"security"}
+
+
+def test_size_budget_covers_examples_and_wide_objects() -> None:
+    from app.llm.contract_synthesizer import MAX_SAMPLE_NODES, _node_count, sample_value, sample_value_checked
+
+    wide: dict = {"type": "integer"}
+    for _ in range(6):
+        wide = {"type": "object", "required": [f"f{i}" for i in range(50)],
+                "properties": {f"f{i}": wide for i in range(50)}}
+    value, complete = sample_value_checked(wide)
+    assert _node_count(value) <= MAX_SAMPLE_NODES and complete is False
+
+    huge_example = {"type": "array", "example": list(range(MAX_SAMPLE_NODES * 2))}
+    assert _node_count(sample_value(huge_example)) <= MAX_SAMPLE_NODES
+
+
+def test_money_fields_are_not_treated_as_counts() -> None:
+    contract = {
+        "method": "POST", "path": "/refunds", "auth_required": False,
+        "declared_responses": {"201": {}, "422": {}},
+        "request_body_schema": {"type": "object", "required": ["amount", "quantity"], "properties": {
+            "amount": {"type": "number"}, "quantity": {"type": "integer"}}},
+        "parameters": [],
+    }
+    boundary = [c for c in synthesize_test_cases(contract, ["boundary"])]
+    assert [c["name"] for c in boundary] == ["'quantity' below allowed range (-1) is rejected"]
+
+
+def test_mock_reads_categories_from_the_request_line_only() -> None:
+    from app.llm.mock_provider import MockLLMProvider
+
+    prompt = build_generation_user_prompt(
+        endpoint_path="/orders", method="POST", summary="",
+        parameters_schema=[], request_body_schema=_contract("POST", "/orders")["request_body_schema"],
+        responses_schema={"201": {"description": "ok"}, "401": {"description": "no"}, "422": {"description": "bad"}},
+        auth_required=True,
+        rag_context="Note from a wiki page: categories: [positive, negative]",
+        testing_objective="test", categories=["security"],
+    )
+    cases = json.loads(MockLLMProvider()._synthesize_grounded_response(prompt))["test_cases"]
+    assert {c["category"] for c in cases} == {"security"}

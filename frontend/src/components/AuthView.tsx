@@ -62,7 +62,11 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
   const [needsVerification, setNeedsVerification] = useState(false);
   const [startingDemo, setStartingDemo] = useState(false);
 
+  // One sign-in at a time: a late answer must not swap the account another one just opened.
+  const busy = loading || startingDemo;
+
   const startDemo = async () => {
+    if (busy) return;
     setStartingDemo(true);
     setError(null);
     try {
@@ -99,6 +103,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setLoading(true);
     setError(null);
     setNotice(null);
@@ -232,7 +237,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
               type="button"
               className="btn btn-primary"
               onClick={startDemo}
-              disabled={startingDemo}
+              disabled={busy}
               style={{ width: '100%', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
             >
               <PlayCircle size={18} />
@@ -335,7 +340,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
               </div>
             )}
 
-            <button id="btn-auth-submit" type="submit" className="btn btn-primary" disabled={loading}>
+            <button id="btn-auth-submit" type="submit" className="btn btn-primary" disabled={busy}>
               {loading ? 'Please wait...' : submitLabel}
             </button>
           </form>

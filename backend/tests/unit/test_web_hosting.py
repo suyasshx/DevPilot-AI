@@ -127,3 +127,27 @@ def test_old_development_database_gets_new_columns(tmp_path: Path) -> None:
         return rows
 
     assert asyncio.run(scenario()) == [("alice", 0)]
+
+
+def test_alembic_managed_database_is_left_to_migrations(tmp_path: Path) -> None:
+    """Startup must not add columns to a database Alembic manages, or its upgrade would fail."""
+    import asyncio
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.db.session import _add_missing_columns
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'managed.db'}")
+
+    async def scenario() -> list:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) PRIMARY KEY)"))
+            await conn.execute(text("INSERT INTO alembic_version VALUES ('0001')"))
+            await conn.execute(text("CREATE TABLE users (id VARCHAR(36) PRIMARY KEY, username VARCHAR(50))"))
+            await conn.run_sync(_add_missing_columns)
+            columns = [row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).all()]
+        await engine.dispose()
+        return columns
+
+    assert asyncio.run(scenario()) == ["id", "username"]

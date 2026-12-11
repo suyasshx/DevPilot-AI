@@ -83,7 +83,13 @@ class MockLLMProvider(BaseLLMProvider):
         """
         contract = extract_contract(user_prompt)
         if contract is not None:
-            categories_match = re.search(r"categories:\s*\[([^\]]*)\]", user_prompt)
+            # The request line build_generation_user_prompt writes last, not any earlier text.
+            categories_match = None
+            for categories_match in re.finditer(
+                r"^Generate declarative test cases covering the following categories: \[([^\]]*)\]\.$",
+                user_prompt, re.MULTILINE,
+            ):
+                pass
             categories = [c.strip() for c in categories_match.group(1).split(",")] if categories_match else []
             rag_match = re.search(r"### Retrieved Grounding Context:\n(.*?)(?:\n### |\Z)", user_prompt, re.DOTALL)
             cases = synthesize_test_cases(contract, categories, rag_match.group(1) if rag_match else "")

@@ -62,6 +62,10 @@ def _add_missing_columns(sync_conn) -> None:
     added safely (nullable or with a server default) are added; production uses Alembic.
     """
     inspector = inspect(sync_conn)
+    if inspector.has_table("alembic_version"):
+        # Alembic manages this database: adding columns here would make its migrations fail.
+        logger.info("Database is managed by Alembic; run 'alembic upgrade head' for schema changes.")
+        return
     for table in Base.metadata.sorted_tables:
         if not inspector.has_table(table.name):
             continue
