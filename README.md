@@ -1,7 +1,7 @@
 # DevPilot AI: Autonomous API QA Agent
 
 [![CI](https://github.com/suyasshx/DevPilot-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/suyasshx/DevPilot-AI/actions/workflows/ci.yml)
-[![Live demo](https://img.shields.io/badge/live%20demo-Render-46e3b7?logo=render&logoColor=black)](https://devpilot-ai.onrender.com)
+[![Live demo](https://img.shields.io/badge/live%20demo-Render-46e3b7?logo=render&logoColor=black)](https://devpilot-ai-omkz.onrender.com)
 [![Instant replay](https://img.shields.io/badge/instant%20replay-GitHub%20Pages-222?logo=github)](https://suyasshx.github.io/DevPilot-AI/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688.svg)](https://fastapi.tiangolo.com)
@@ -11,7 +11,7 @@
 
 **DevPilot AI reads an API's OpenAPI contract, generates tests grounded in that contract and in your QA knowledge base, runs them against the live API, and explains every failure.** It separates real API bugs from problems with the tests themselves or with the infrastructure.
 
-### ▶ [Try the live demo](https://devpilot-ai.onrender.com) · or the [instant replay](https://suyasshx.github.io/DevPilot-AI/): one click, no sign-up
+### ▶ [Try the live demo](https://devpilot-ai-omkz.onrender.com) · or the [instant replay](https://suyasshx.github.io/DevPilot-AI/): one click, no sign-up
 
 The demo opens a private, temporary workspace with a sample e-commerce API that has **4 planted bugs**. The agent finds all of them:
 
@@ -146,7 +146,7 @@ The whole demo runs as **one Python process**: the FastAPI backend also serves t
 2. Click **Apply**. Render runs the build command (install Python packages, build the dashboard) and then the start command (`uvicorn`).
 3. Your demo is live at `https://<service-name>.onrender.com`.
 
-Data is kept in SQLite and resets whenever the service restarts, so every visitor starts clean. Free services sleep after 15 minutes without visitors; the [`keep-demo-awake`](.github/workflows/keep-demo-awake.yml) GitHub Action visits `/healthz` every 10 minutes (set a repository variable `LIVE_DEMO_URL` if your URL differs from `https://devpilot-ai.onrender.com`).
+Data is kept in SQLite and resets whenever the service restarts, so every visitor starts clean. Free services sleep after 15 minutes without visitors; the [`keep-demo-awake`](.github/workflows/keep-demo-awake.yml) GitHub Action visits `/healthz` every 10 minutes (set a repository variable `LIVE_DEMO_URL` if your Render URL differs from `https://devpilot-ai-omkz.onrender.com`).
 
 ### Option 2: Replay demo on GitHub Pages (free, never sleeps)
 

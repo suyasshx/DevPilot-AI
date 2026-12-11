@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Visit the live demo
         env:
-          DEMO_URL: ${{ vars.LIVE_DEMO_URL || 'https://devpilot-ai.onrender.com' }}
+          DEMO_URL: ${{ vars.LIVE_DEMO_URL || 'https://devpilot-ai-omkz.onrender.com' }}
         run: |
           # A sleeping Space can take a minute to start; retry while it wakes up.
           for attempt in 1 2 3 4 5 6; do
