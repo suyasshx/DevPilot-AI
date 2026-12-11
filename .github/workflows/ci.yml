@@ -2,9 +2,10 @@ name: DevPilot AI CI/CD Pipeline
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, recovery/devpilot-ai-initial-upload ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, recovery/devpilot-ai-initial-upload ]
+  workflow_dispatch:
 
 jobs:
   backend-and-api-tests:
