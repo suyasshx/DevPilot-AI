@@ -284,3 +284,30 @@ def test_mock_reads_categories_from_the_request_line_only() -> None:
     )
     cases = json.loads(MockLLMProvider()._synthesize_grounded_response(prompt))["test_cases"]
     assert {c["category"] for c in cases} == {"security"}
+
+
+def test_security_case_uses_the_documented_denial_code() -> None:
+    contract = {
+        "method": "GET", "path": "/reports", "auth_required": True,
+        "declared_responses": {"200": {}, "403": {}}, "request_body_schema": {}, "parameters": [],
+    }
+    security = synthesize_test_cases(contract, ["security"])
+    assert [c["expected_status"] for c in security] == [403]
+
+
+def test_long_strings_and_depth_limits_count_against_the_budget() -> None:
+    from app.llm.contract_synthesizer import sample_value, sample_value_checked
+
+    long_text = {"type": "array", "minItems": 4000, "items": {"type": "string", "example": "x" * 100_000}}
+    assert len(json.dumps(sample_value(long_text))) < 2_000_000
+
+    deep: dict = {"type": "integer"}
+    for _ in range(10):
+        deep = {"type": "object", "required": ["x"], "properties": {"x": deep}}
+    assert sample_value_checked(deep)[1] is False  # truncated by depth, so not a trustworthy happy path
+
+
+def test_integral_floats_count_as_integers() -> None:
+    assert schema_violations(1.0, {"type": "integer"}) == []
+    assert schema_violations(1.5, {"type": "integer"})
+    assert schema_violations(True, {"type": "integer"})

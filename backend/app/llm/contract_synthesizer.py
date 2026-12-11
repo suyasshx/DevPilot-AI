@@ -81,6 +81,8 @@ def _node_count(value: Any) -> int:
     memo: Dict[int, int] = {}
 
     def count(v: Any) -> int:
+        if isinstance(v, str):
+            return 1 + len(v) // 64  # long strings count by size, so repeats can't balloon output
         if not isinstance(v, (list, dict)):
             return 1
         if id(v) not in memo:
@@ -132,6 +134,7 @@ def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_m
             budget: List[int]) -> Any:
     schema = _non_null(schema or {})
     if _depth > MAX_DEPTH or budget[0] <= 0:
+        budget[0] = 0  # something was left out, so the sample is incomplete
         return None
     budget[0] -= 1
     if "examples" in schema and schema["examples"]:
@@ -296,7 +299,7 @@ def _bugs_for_endpoint(rag_context: str, method: str, path: str) -> List[Dict[st
 
 
 def _bug_regression(bugs, boundaries, valid_body, body_schema, path_params, int_path_params,
-                    auth_required, success_code, validation_code, schema_check, has_404):
+                    auth_required, success_code, validation_code, schema_check, has_404, denied=401):
     """Pick the scenario that re-checks what the endpoint's bug reports describe.
 
     Returns (name, description, expected status, request overrides), or None when no
@@ -334,7 +337,7 @@ def _bug_regression(bugs, boundaries, valid_body, body_schema, path_params, int_
     if auth_required and re.search(r"auth|token|credential|401|unauthori", text):
         return ("Regression: missing credentials are still rejected",
                 "A reported defect let unauthenticated requests through; re-sends without credentials.",
-                401, {"headers": NO_AUTH_HEADER, "priority": "critical"})
+                denied, {"headers": NO_AUTH_HEADER, "priority": "critical"})
     return None
 
 
@@ -435,6 +438,8 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
                                {"query": {**query_params, p["name"]: int(ps["minimum"]) - 1}}))
     if is_write and isinstance(valid_body, dict):
         for dotted, fs in _numeric_body_fields(body_schema):
+            if len(boundaries) >= 3:  # only three are used; don't copy the body for more
+                break
             field = dotted.split(".")[-1]
             if "minimum" in fs:
                 low = fs["minimum"] - 1
@@ -458,16 +463,18 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
 
     # 5. Security: no credentials on a protected endpoint
     if auth_required:
-        add("security", f"{method} {path} without credentials is rejected with 401",
-            "Removes the Authorization header. A protected endpoint must answer 401; a 2xx means an authentication bypass.",
-            401, headers=NO_AUTH_HEADER, priority="critical",
+        denied = 403 if _has(contract, 403) and not _has(contract, 401) else 401
+        add("security", f"{method} {path} without credentials is rejected with {denied}",
+            f"Removes the Authorization header. The contract documents {denied} for this; a 2xx means an authentication bypass.",
+            denied, headers=NO_AUTH_HEADER, priority="critical",
             refs=["OpenAPI contract: security requirement", "QA guideline: auth security rules"])
 
     # 6. Regression: re-check known defects reported for this exact endpoint, or a schema smoke test
     known_bugs = _bugs_for_endpoint(rag_context, method, path)
     regression = _bug_regression(known_bugs, boundaries, valid_body, body_schema, path_params,
                                  int_path_params, auth_required, success_code, validation_code, schema_check,
-                                 has_404=_has(contract, 404)) if known_bugs else None
+                                 has_404=_has(contract, 404),
+                                 denied=403 if _has(contract, 403) and not _has(contract, 401) else 401) if known_bugs else None
     if regression:
         name, description, expected, kwargs = regression
         ids = [b["id"] for b in known_bugs]

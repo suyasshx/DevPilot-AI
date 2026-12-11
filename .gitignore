@@ -82,6 +82,7 @@ ehthumbs.db
 *.swp
 *.swo
 *~
+backups/
 
 # Replay demo data (generated in CI by scripts/capture_replay.py)
 frontend/public/replay/

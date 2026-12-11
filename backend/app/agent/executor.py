@@ -31,7 +31,8 @@ def _matches_type(v: Any, kind: Any) -> bool:
         "object": isinstance(v, dict),
         "array": isinstance(v, list),
         "string": isinstance(v, str),
-        "integer": isinstance(v, int) and not isinstance(v, bool),
+        # JSON doesn't distinguish 1 from 1.0, and JSON Schema counts both as integers.
+        "integer": (isinstance(v, int) or (isinstance(v, float) and v.is_integer())) and not isinstance(v, bool),
         "number": isinstance(v, (int, float)) and not isinstance(v, bool),
         "boolean": isinstance(v, bool),
     }.get(kind, True) if isinstance(kind, str) else True
