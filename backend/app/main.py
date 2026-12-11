@@ -2,8 +2,10 @@
 DevPilot AI - Backend Main Application Entrypoint.
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncGenerator
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,8 +16,16 @@ from .core.logging import RequestLoggingMiddleware, configure_logging
 from .core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, rate_limiter
 from .db.session import check_database, engine, init_db
 from .api.router import api_router
+from .web import (
+    SAMPLE_API_MOUNT_PATH,
+    add_frontend_routes,
+    load_sample_api,
+    sample_api_reset_interval,
+    sample_api_reset_loop,
+)
 
 logger = logging.getLogger(__name__)
+_sample_db = None
 
 
 @asynccontextmanager
@@ -26,9 +36,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Development/test convenience. Production applies Alembic migrations before start.
         await init_db()
     await rate_limiter.startup()
+    reset_task = None
+    if _sample_db is not None and sample_api_reset_interval() > 0:
+        reset_task = asyncio.create_task(sample_api_reset_loop(_sample_db, sample_api_reset_interval()))
     try:
         yield
     finally:
+        if reset_task:
+            reset_task.cancel()
         await rate_limiter.shutdown()
         # Close pooled database connections cleanly on shutdown (worker restarts, deploys).
         await engine.dispose()
@@ -88,8 +103,13 @@ app.add_middleware(RequestLoggingMiddleware)
 # Mount API V1 routes
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
+# Single-process demo hosting: the sample target API runs inside this server.
+if settings.DEMO_MOUNT_SAMPLE_API:
+    _sample_dir = Path(settings.SAMPLE_API_DIR) if settings.SAMPLE_API_DIR else Path(__file__).resolve().parents[2] / "sample-api"
+    _sample_app, _sample_db = load_sample_api(_sample_dir)
+    app.mount(SAMPLE_API_MOUNT_PATH, _sample_app)
 
-@app.get("/", status_code=status.HTTP_200_OK, tags=["System"])
+
 def root() -> dict:
     """Root metadata probe."""
     return {
@@ -98,6 +118,11 @@ def root() -> dict:
         "version": "1.0.0",
         "api_v1": settings.API_V1_PREFIX,
     }
+
+
+# When this server hosts the dashboard, "/" is the dashboard instead of this JSON probe.
+if not settings.SERVE_FRONTEND_DIR:
+    app.get("/", status_code=status.HTTP_200_OK, tags=["System"])(root)
 
 
 @app.get(f"{settings.API_V1_PREFIX}/meta", tags=["System"])
@@ -118,6 +143,7 @@ def liveness() -> dict:
 
 @app.get("/health", tags=["System"])
 @app.get("/health/ready", tags=["System"])
+@app.get("/healthz", tags=["System"])
 async def readiness() -> JSONResponse:
     """Readiness probe: verifies the database answers a query. Returns 503 if not."""
     checks = {"database": await check_database()}
@@ -126,3 +152,8 @@ async def readiness() -> JSONResponse:
         status_code=status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"status": "healthy" if healthy else "unhealthy", "checks": checks},
     )
+
+
+# Serve the built dashboard last, so every API route and mount above takes precedence.
+if settings.SERVE_FRONTEND_DIR:
+    add_frontend_routes(app, Path(settings.SERVE_FRONTEND_DIR))

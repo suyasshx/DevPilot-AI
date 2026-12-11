@@ -129,8 +129,10 @@ class RateLimitMiddleware:
             scope["type"] != "http"
             or not self.settings.RATE_LIMIT_ENABLED
             or scope.get("method") == "OPTIONS"
-            # Health probes (Docker, load balancers, uptime monitors) must never be throttled.
+            # Health probes (load balancers, uptime monitors) must never be throttled.
             or scope.get("path", "").startswith("/health")
+            # The mounted demo target is only exercised by the agent itself (loopback).
+            or scope.get("path", "").startswith("/sample-api")
         ):
             await self.app(scope, receive, send)
             return
@@ -184,6 +186,13 @@ _DOCS_CSP = (
 )
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 _DOCS_PATHS = ("/docs", "/redoc")
+# The React dashboard, when this server hosts it (SERVE_FRONTEND_DIR).
+_DASHBOARD_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+    "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+)
+_NON_DASHBOARD_PREFIXES = ("/api/", "/sample-api", "/health", "/openapi.json")
 
 
 class SecurityHeadersMiddleware:
@@ -214,10 +223,17 @@ class SecurityHeadersMiddleware:
             return
 
         path: str = scope.get("path", "")
-        csp = _DOCS_CSP if path.startswith(_DOCS_PATHS) else _API_CSP
+        if path.startswith(_DOCS_PATHS):
+            csp = _DOCS_CSP
+        elif self.settings.SERVE_FRONTEND_DIR and not path.startswith(_NON_DASHBOARD_PREFIXES):
+            csp = _DASHBOARD_CSP
+        else:
+            csp = _API_CSP
         extra = self.api_headers(self.settings, csp)
         if path.startswith("/api/"):
             extra.append((b"cache-control", b"no-store"))
+        elif path.startswith("/assets/"):
+            extra.append((b"cache-control", b"public, max-age=31536000, immutable"))
 
         async def send_with_headers(message: dict) -> None:
             if message["type"] == "http.response.start":

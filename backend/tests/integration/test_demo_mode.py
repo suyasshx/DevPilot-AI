@@ -119,5 +119,11 @@ def test_demo_target_token_only_for_bundled_target(monkeypatch: pytest.MonkeyPat
     assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:9999"))) is None
     assert run(demo_service.demo_target_token_for(req("http://localhost:8001"))) is None
     assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8001", "mine"))) is None
+    # Mounted sample API: only URLs under its base path get the token.
+    monkeypatch.setattr(settings, "DEMO_TARGET_BASE_URL", "http://127.0.0.1:8000/sample-api")
+    assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8000/sample-api"))) == "demo-token"
+    assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8000/sample-api/"))) == "demo-token"
+    assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8000"))) is None
+    assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8000/sample-apix"))) is None
     monkeypatch.setattr(settings, "DEMO_MODE", False)
-    assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8001"))) is None
+    assert run(demo_service.demo_target_token_for(req("http://127.0.0.1:8000/sample-api"))) is None

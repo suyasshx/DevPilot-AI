@@ -60,10 +60,15 @@ def _data_dir() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def _same_origin(a: str, b: str) -> bool:
-    pa, pb = urllib.parse.urlparse(a), urllib.parse.urlparse(b)
+def _same_target(url: str, target: str) -> bool:
+    """True when `url` points at the demo target: same scheme, host and port, within its base path."""
+    pa, pb = urllib.parse.urlparse(url), urllib.parse.urlparse(target)
     port = lambda p: p.port or (443 if p.scheme == "https" else 80)  # noqa: E731
-    return (pa.scheme, (pa.hostname or "").lower(), port(pa)) == (pb.scheme, (pb.hostname or "").lower(), port(pb))
+    if (pa.scheme, (pa.hostname or "").lower(), port(pa)) != (pb.scheme, (pb.hostname or "").lower(), port(pb)):
+        return False
+    base = pb.path.rstrip("/")
+    path = pa.path.rstrip("/")
+    return path == base or path.startswith(base + "/")
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +104,7 @@ async def demo_target_token_for(request: WorkflowExecutionRequest) -> Optional[s
     """In demo mode, supply a sample-API token when the run targets it and none was given."""
     if not settings.DEMO_MODE or request.auth_token_override:
         return None
-    if not _same_origin(request.target_base_url, settings.DEMO_TARGET_BASE_URL):
+    if not _same_target(request.target_base_url, settings.DEMO_TARGET_BASE_URL):
         return None
     return await demo_target_token()
 

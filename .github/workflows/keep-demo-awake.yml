@@ -1,10 +1,11 @@
 name: Keep live demo awake
 
-# Free Hugging Face Spaces sleep after ~48 hours without visitors. Visiting the
-# health check twice a day keeps the demo ready for anyone who opens the link.
+# Render's free web services go to sleep after 15 minutes without visitors, and the
+# first visit after that takes about a minute. Visiting the health check every 10
+# minutes keeps the live demo ready for anyone who opens the link.
 on:
   schedule:
-    - cron: "17 */12 * * *"
+    - cron: "*/10 * * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -15,7 +16,7 @@ jobs:
     steps:
       - name: Visit the live demo
         env:
-          DEMO_URL: ${{ vars.DEMO_URL || 'https://suyasshx-devpilot-ai.hf.space' }}
+          DEMO_URL: ${{ vars.LIVE_DEMO_URL || 'https://devpilot-ai.onrender.com' }}
         run: |
           # A sleeping Space can take a minute to start; retry while it wakes up.
           for attempt in 1 2 3 4 5 6; do

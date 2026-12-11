@@ -1,7 +1,8 @@
 # DevPilot AI: Autonomous API QA Agent
 
 [![CI](https://github.com/suyasshx/DevPilot-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/suyasshx/DevPilot-AI/actions/workflows/ci.yml)
-[![Live demo](https://img.shields.io/badge/live%20demo-Hugging%20Face-ffcc4d?logo=huggingface&logoColor=black)](https://suyasshx-devpilot-ai.hf.space)
+[![Live demo](https://img.shields.io/badge/live%20demo-Render-46e3b7?logo=render&logoColor=black)](https://devpilot-ai.onrender.com)
+[![Instant replay](https://img.shields.io/badge/instant%20replay-GitHub%20Pages-222?logo=github)](https://suyasshx.github.io/DevPilot-AI/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688.svg)](https://fastapi.tiangolo.com)
 [![LangGraph](https://img.shields.io/badge/LangGraph-StateGraph-orange.svg)](https://langchain-ai.github.io/langgraph/)
@@ -10,7 +11,7 @@
 
 **DevPilot AI reads an API's OpenAPI contract, generates tests grounded in that contract and in your QA knowledge base, runs them against the live API, and explains every failure.** It separates real API bugs from problems with the tests themselves or with the infrastructure.
 
-### ▶ [Try the live demo](https://suyasshx-devpilot-ai.hf.space): one click, no sign-up
+### ▶ [Try the live demo](https://devpilot-ai.onrender.com) · or the [instant replay](https://suyasshx.github.io/DevPilot-AI/): one click, no sign-up
 
 The demo opens a private, temporary workspace with a sample e-commerce API that has **4 planted bugs**. The agent finds all of them:
 
@@ -25,7 +26,9 @@ The demo opens a private, temporary workspace with a sample e-commerce API that 
 
 With the bugs switched off, the same tests all pass, so the agent doesn't report false alarms.
 
-> The demo runs on a free Hugging Face Space. If it has been idle it may take up to a minute to wake up.
+> **Live demo:** the real agent running on Render's free tier; if it has been idle it can take up to a minute to wake up.
+>
+> **Instant replay:** loads immediately and never sleeps; it plays back a real recorded session of the same system (rebuilt by CI on every push).
 
 ---
 
@@ -36,8 +39,8 @@ With the bugs switched off, the same tests all pass, so the agent doesn't report
 - **5-way failure taxonomy.** Each failure is classified as a contract violation, an execution error (server crash), an invalid test, a generation error, or an infrastructure failure, so real API bugs stand out.
 - **Full-stack product.** FastAPI backend, React + TypeScript dashboard, live log streaming (Server-Sent Events), and self-contained HTML reports.
 - **Security.** User accounts with bcrypt and JWT, per-user data isolation, email password reset, rate limiting (Redis-backed), security headers and CSP, SSRF protection for test targets, and sanitized logs.
-- **Production deployment.** Docker Compose with automatic HTTPS (Caddy), PostgreSQL with Alembic migrations, scheduled backups, and health checks. The live demo runs as a single container on Hugging Face Spaces.
-- **Tested.** 149 automated tests (backend and sample API). CI runs them on SQLite and PostgreSQL, checks that every database model change has a migration, and audits dependencies for known vulnerabilities.
+- **Deployment.** The live demo runs as a single Python process on Render's free tier, described in one file (`render.yaml`). A static replay of a real session is rebuilt and published to GitHub Pages by CI on every push. PostgreSQL with Alembic migrations, health checks and structured logs are supported for real use.
+- **Tested.** 152 automated tests (backend and sample API). CI runs them on SQLite and PostgreSQL, checks that every database model change has a migration, and audits dependencies for known vulnerabilities.
 
 | Inspecting a caught bug | Running the agent |
 |---|---|
@@ -133,47 +136,27 @@ The live demo starts with all four switched on (`SAMPLE_API_DEFECTS=all`).
 - Node.js 22+
 - (Optional) Groq API key for LLM test generation. Without one, the deterministic offline contract-based generator is used.
 
-### Option 1: Free live demo (Hugging Face Spaces)
+### Option 1: Deploy the live demo on Render (free)
 
-`deploy/huggingface/` builds a single container with the dashboard, the backend and the sample API (bugs switched on), in demo mode with a one-click "Try the live demo" button. Data is kept in SQLite and resets when the Space restarts.
+The whole demo runs as **one Python process**: the FastAPI backend also serves the built dashboard and runs the sample target API (with its planted bugs) inside itself at `/sample-api`. Render's free tier runs it straight from this repository; everything is described in [`render.yaml`](render.yaml).
 
-```bash
-HF_TOKEN=hf_xxx scripts/deploy_huggingface.sh            # creates/updates <your-hf-user>/devpilot-ai
-```
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/suyasshx/DevPilot-AI)
 
-The token needs **write** access (Hugging Face → Settings → Access Tokens). Only committed files are deployed. The app is then served at `https://<your-hf-user>-devpilot-ai.hf.space`. A scheduled GitHub Action (`.github/workflows/keep-demo-awake.yml`) visits it regularly so the free Space doesn't go to sleep.
+1. Click the button and sign in to Render with GitHub (no credit card needed).
+2. Click **Apply**. Render runs the build command (install Python packages, build the dashboard) and then the start command (`uvicorn`).
+3. Your demo is live at `https://<service-name>.onrender.com`.
 
-### Option 2: Production deployment (Docker Compose)
+Data is kept in SQLite and resets whenever the service restarts, so every visitor starts clean. Free services sleep after 15 minutes without visitors; the [`keep-demo-awake`](.github/workflows/keep-demo-awake.yml) GitHub Action visits `/healthz` every 10 minutes (set a repository variable `LIVE_DEMO_URL` if your URL differs from `https://devpilot-ai.onrender.com`).
 
-Runs the full stack behind automatic HTTPS: **Caddy** (TLS, HTTP/3, HSTS) → **nginx** (dashboard) → **FastAPI** (2 workers) with **PostgreSQL**, **Redis** (shared rate limiting) and a **daily backup** job. Only ports 80 and 443 are exposed.
+### Option 2: Replay demo on GitHub Pages (free, never sleeps)
 
-1. Point a DNS record (e.g. `devpilot.example.com`) at your server and open ports 80 and 443.
-2. Configure secrets:
-   ```bash
-   cp .env.example .env
-   python -c "import secrets; print(secrets.token_urlsafe(64))"   # -> SECRET_KEY
-   python -c "import secrets; print(secrets.token_hex(24))"       # -> POSTGRES_PASSWORD
-   ```
-   Set at least `DOMAIN`, `SECRET_KEY` and `POSTGRES_PASSWORD`. Set the `SMTP_*` values so password-reset emails can be sent, and list the APIs you want to test in `ALLOWED_TARGET_HOSTS`.
-3. Start it:
-   ```bash
-   docker compose up -d --build
-   ```
-   Database migrations run automatically before the API starts. Open `https://<DOMAIN>`, create your account, then set `ALLOW_REGISTRATION=false` and run `docker compose up -d` again if you don't want public sign-ups.
+On every push, the [`pages`](.github/workflows/pages.yml) workflow starts the real backend in CI, lets the agent test the sample API, records every response with [`scripts/capture_replay.py`](scripts/capture_replay.py), and publishes a static build of the dashboard that plays the recording back. Visitors can browse runs, inspect failures, open reports and "launch" the agent (replaying a real recorded run). Nothing in it is invented.
 
-To try the stack locally, use `DOMAIN=localhost` (Caddy issues a local certificate your browser will warn about). Add `--profile demo` to also run the intentionally vulnerable sample target API; never expose that publicly.
+To enable it: repository **Settings → Pages → Build and deployment → Source: GitHub Actions**. The site is published at `https://<user>.github.io/<repo>/`.
 
-**Backups.** The `backup` service writes a compressed `pg_dump` to `./backups` every `BACKUP_INTERVAL_SECONDS` (default daily) and deletes dumps older than `BACKUP_RETENTION_DAYS` (default 14). Copy `./backups` off the server too (e.g. to object storage). To restore:
-```bash
-docker compose exec -T postgres pg_restore --clean --if-exists -U devpilot -d devpilot < backups/devpilot-<timestamp>.dump
-```
+**Monitoring.** `GET /healthz` returns `200` when the API can reach its database and `503` when it can't, which suits uptime monitors. The backend logs one JSON object per line with a `request_id` (also returned as `X-Request-ID`); query strings and tokens are never logged.
 
-**Monitoring.**
-- Point an uptime monitor (UptimeRobot, Better Stack, Healthchecks, ...) at `https://<DOMAIN>/healthz`: it returns `200` when the API can reach the database and `503` when it can't. Docker uses the same check to mark the backend healthy.
-- `GET /health/live` (internal) checks only that the API process is up.
-- All services log to stdout. The backend writes one JSON object per line, including a `request_id` that is also returned to clients as `X-Request-ID`. Ship logs with `docker compose logs` or any log collector. Query strings and tokens are never logged.
-
-**Upgrading.** `git pull && docker compose up -d --build`. New migrations apply on start. After changing models, generate a migration with `cd backend && alembic revision --autogenerate -m "describe change"`; CI fails if a model change has no migration.
+**Using it for real (not just the demo).** Set `DEMO_MODE=false`, point `DATABASE_URL` at PostgreSQL, run `cd backend && alembic upgrade head`, set `SECRET_KEY`, the `SMTP_*` settings for password-reset emails, and `ALLOWED_TARGET_HOSTS` for the APIs you want to test. After changing models, generate a migration with `cd backend && alembic revision --autogenerate -m "describe change"`; CI fails if a model change has no migration.
 
 ### Option 3: Running Locally
 
@@ -227,12 +210,12 @@ Navigate to `http://localhost:3000`, create an account, and sign in.
 - **Accounts & authentication:** users register and sign in with email + password. Passwords are hashed with bcrypt (per-password salt) and never stored or logged in plain text. Sessions use short-lived signed JWT access tokens (`ACCESS_TOKEN_EXPIRE_MINUTES`, default 60).
 - **Account recovery:** "Forgot password" emails a single-use reset link that expires after 30 minutes (only a hash of it is stored). Changing or resetting a password, or "Sign out all devices", immediately revokes every existing session. Optional email verification (`REQUIRE_EMAIL_VERIFICATION=true`).
 - **Authorization:** every API route except `/api/v1/auth/*` requires a token. Projects belong to the user who created them; other users get `404`. Accounts flagged `is_admin` in the database can see all projects (there is intentionally no API to grant admin). HTML reports open through 5-minute links scoped to one report and are served in a sandbox.
-- **Transport:** HTTPS everywhere via Caddy with automatic certificates, HTTP→HTTPS redirect and HSTS.
+- **Transport:** HTTPS is provided by the hosting platform (Render, GitHub Pages); responses carry HSTS-friendly security headers.
 - **Secrets:** all keys come from environment variables (`.env`, which is git-ignored). In production the app refuses to start without a strong `SECRET_KEY` or with `DEBUG=True`.
-- **Rate limiting:** per-IP limits (default 120 requests/min, 10/min for sign-in, sign-up and recovery endpoints), shared across workers and servers through Redis.
-- **Hardening:** strict CORS allowlist, security headers and CSP, upload size limits, input validation, SSRF allowlist (`ALLOWED_TARGET_HOSTS`) for test targets, generic error messages (details only in server logs), non-root read-only containers, internal-only database and cache.
+- **Rate limiting:** per-IP limits (default 120 requests/min, 10/min for sign-in, sign-up and recovery endpoints); set `REDIS_URL` to share them across several processes or servers.
+- **Hardening:** strict CORS allowlist, security headers and CSP, upload size limits, input validation, SSRF allowlist (`ALLOWED_TARGET_HOSTS`) for test targets, generic error messages (details only in server logs), and tokens kept out of logs.
 - **Dependency checks:** CI runs `pip-audit` and `npm audit` on every push, and the test suite on both SQLite and PostgreSQL.
-- **Sample API:** its four defect toggles are intentional vulnerabilities for demos. Its admin routes require an admin token, and its seed account passwords (in `sample-api/app/database.py`) are public test credentials. It only runs with `--profile demo`.
+- **Sample API:** its four defect toggles are intentional vulnerabilities for demos. Its admin routes require an admin token, and its seed account passwords (in `sample-api/app/database.py`) are public test credentials. In the live demo it runs inside the backend at `/sample-api` and only holds throwaway data.
 
 ---
 
@@ -253,7 +236,7 @@ Navigate to `http://localhost:3000`, create an account, and sign in.
 │   │   ├── templates/         # Offline standalone HTML report Jinja2 template
 │   │   └── validation/        # Deterministic contract validator & signature deduplicator
 │   ├── alembic/               # Database migrations
-│   └── tests/                 # Unit & integration tests (105 tests)
+│   └── tests/                 # Unit & integration tests (108 tests)
 ├── frontend/                  # React 19 + TypeScript + Vite modern dashboard
 │   ├── src/
 │   │   ├── components/        # Overview, SpecsView, KnowledgeView, WorkflowLaunch, RunsView
@@ -262,15 +245,11 @@ Navigate to `http://localhost:3000`, create an account, and sign in.
 ├── sample-api/                # Target e-commerce API with toggleable defect injection hooks
 │   └── tests/                 # Target API tests (44 tests)
 ├── sample-data/               # Sample OpenAPI specs, QA guidelines, and historical bug reports
-├── deploy/
-│   ├── Caddyfile              # HTTPS reverse proxy for the production stack
-│   └── huggingface/           # All-in-one live demo image (Hugging Face Spaces)
 ├── docs/images/               # README screenshots and demo GIF
 ├── scripts/
 │   ├── run_tests.py           # Unified test runner across backend and target API
-│   ├── deploy_huggingface.sh  # Deploy the live demo to a Hugging Face Space
-│   └── backup.sh              # Scheduled PostgreSQL backups
-└── docker-compose.yml         # Production deployment (Caddy, nginx, API, PostgreSQL, Redis, backups)
+│   └── capture_replay.py      # Records a real demo session for the GitHub Pages replay
+└── render.yaml                # Live demo on Render (one Python process, no Docker)
 ```
 
 ---

@@ -2,7 +2,7 @@
 DevPilot AI - Structured logging and per-request access logs.
 
 Logs are written to stdout as one JSON object per line, ready for any log collector
-(Docker logs, Loki, CloudWatch, Datadog...). Every request gets an X-Request-ID that is
+(Render logs, Loki, CloudWatch, Datadog...). Every request gets an X-Request-ID that is
 returned to the client and included in its log line, so an error a user reports can be
 traced. Query strings are never logged because report links carry a token there.
 """

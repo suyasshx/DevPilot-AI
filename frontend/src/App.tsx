@@ -90,11 +90,12 @@ export function App() {
     }
   };
 
-  // Reload artifacts when selected project changes
+  // Reload artifacts when the selected project or the page changes, so new runs,
+  // specs and documents show up wherever you navigate.
   useEffect(() => {
     if (!selectedProject) return;
     refreshProjectData(selectedProject.id);
-  }, [selectedProject]);
+  }, [selectedProject, currentTab]);
 
   const refreshProjectData = async (projectId: string) => {
     try {

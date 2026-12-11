@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
+import { LIVE_DEMO_URL, REPLAY, replayRecordedAt } from '../services/replay';
 
 interface DemoBannerProps {
   onNavigate: (tab: string) => void;
@@ -20,6 +21,10 @@ const stepStyle: React.CSSProperties = {
 /** Short guided tour shown to visitors of the public live demo. */
 export const DemoBanner: React.FC<DemoBannerProps> = ({ onNavigate }) => {
   const [hidden, setHidden] = useState(false);
+  const [recordedAt, setRecordedAt] = useState<string | null>(null);
+  useEffect(() => {
+    if (REPLAY) replayRecordedAt().then(setRecordedAt);
+  }, []);
   if (hidden) return null;
 
   return (
@@ -40,7 +45,9 @@ export const DemoBanner: React.FC<DemoBannerProps> = ({ onNavigate }) => {
       <Sparkles size={20} color="var(--accent-cyan)" style={{ flexShrink: 0, marginTop: '2px' }} />
       <div style={{ flex: 1, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
         <div style={{ color: 'var(--text-primary)', fontWeight: 700, marginBottom: '4px' }}>
-          Live demo: the target e-commerce API has 4 planted bugs. Can the agent find them?
+          {REPLAY
+            ? 'Recorded demo: the target e-commerce API has 4 planted bugs. See how the agent found them.'
+            : 'Live demo: the target e-commerce API has 4 planted bugs. Can the agent find them?'}
         </div>
         <ol style={{ margin: 0, paddingLeft: '18px' }}>
           <li>
@@ -49,7 +56,9 @@ export const DemoBanner: React.FC<DemoBannerProps> = ({ onNavigate }) => {
           </li>
           <li>
             <button type="button" style={stepStyle} onClick={() => onNavigate('workflow')}>Autonomous QA Agent</button>
-            {' '}lets you run it yourself: pick <code>POST /orders</code> and press Launch.
+            {REPLAY
+              ? <> replays a real recorded run: pick <code>POST /orders</code> and press Launch.</>
+              : <> lets you run it yourself: pick <code>POST /orders</code> and press Launch.</>}
           </li>
           <li>
             <button type="button" style={stepStyle} onClick={() => onNavigate('knowledge')}>Knowledge &amp; Docs</button>
@@ -57,7 +66,20 @@ export const DemoBanner: React.FC<DemoBannerProps> = ({ onNavigate }) => {
           </li>
         </ol>
         <div style={{ marginTop: '6px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-          This workspace is private to you and is deleted automatically after 24 hours.
+          {REPLAY ? (
+            <>
+              Everything here was recorded from the real system
+              {recordedAt ? ` on ${new Date(recordedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}.
+              {LIVE_DEMO_URL && (
+                <>
+                  {' '}
+                  <a href={LIVE_DEMO_URL} style={{ color: 'var(--accent-cyan)' }}>Open the live demo</a> to run it for real.
+                </>
+              )}
+            </>
+          ) : (
+            'This workspace is private to you and is deleted automatically after 24 hours.'
+          )}
         </div>
       </div>
       <button
