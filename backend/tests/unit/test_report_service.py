@@ -139,14 +139,16 @@ async def test_report_service_renders_html_with_all_components(async_db: AsyncSe
     assert "DevPilot AI" in html
     assert "EA Sports FC Services" in html
     assert "run-html-test-999" in html
-    assert "5-Way Failure Taxonomy Breakdown" in html
+    assert "Outcome by failure type" in html
     assert "TC-MAT-001" in html
     assert "TC-MAT-002" in html
     assert "Create Match Success" in html
-    assert "contract_violation" in html
+    assert 'data-taxonomy="contract_violation"' in html
+    assert "Contract violation" in html
+    assert "400</span><span class=\"arrow\">→</span><span class=\"actual\">500" in html  # expected → actual
     assert "Unhandled NullPointer in match service" in html
     assert "Workflow started for /matches" in html
-    assert "50.0%" in html or "50%" in html
+    assert "50.0<small>%</small>" in html
     assert "28.4" in html  # avg latency
 
 
