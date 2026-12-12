@@ -234,6 +234,10 @@ class SecurityHeadersMiddleware:
             extra.append((b"cache-control", b"no-store"))
         elif path.startswith("/assets/"):
             extra.append((b"cache-control", b"public, max-age=31536000, immutable"))
+        elif csp is _DASHBOARD_CSP:
+            # The dashboard page names the current hashed assets, so browsers must revalidate
+            # it on every visit or they keep showing the previous release after a deploy.
+            extra.append((b"cache-control", b"no-cache"))
 
         async def send_with_headers(message: dict) -> None:
             if message["type"] == "http.response.start":
