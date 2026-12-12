@@ -151,3 +151,23 @@ def test_alembic_managed_database_is_left_to_migrations(tmp_path: Path) -> None:
         return columns
 
     assert asyncio.run(scenario()) == ["id", "username"]
+
+
+def test_dashboard_page_is_revalidated_but_assets_are_cached(dist: Path) -> None:
+    """After a deploy the browser must fetch the new index.html, which points at the new assets."""
+    from app.core.config import settings
+    from app.core.middleware import SecurityHeadersMiddleware
+
+    app = FastAPI()
+
+    @app.get("/api/v1/ping")
+    def ping() -> dict:
+        return {"pong": True}
+
+    add_frontend_routes(app, dist)
+    app.add_middleware(SecurityHeadersMiddleware, settings=settings.model_copy(update={"SERVE_FRONTEND_DIR": str(dist)}))
+    c = TestClient(app)
+    assert c.get("/").headers["cache-control"] == "no-cache"
+    assert c.get("/runs").headers["cache-control"] == "no-cache"  # client-side routes serve index.html
+    assert "immutable" in c.get("/assets/app.js").headers["cache-control"]
+    assert c.get("/api/v1/ping").headers["cache-control"] == "no-store"
