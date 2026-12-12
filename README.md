@@ -15,7 +15,9 @@ DevPilot AI reads an API's OpenAPI contract, writes tests from that contract and
 
 The demo opens a private, temporary workspace with a sample e-commerce API that has 4 planted bugs. The agent finds all of them:
 
-![DevPilot AI demo: opening the demo, inspecting a bug the agent caught, and running the agent](docs/images/demo.gif)
+![DevPilot AI running locally: starting the demo, inspecting a caught bug (expected 422, got 201), running the agent on POST /orders, and searching the knowledge base](docs/images/demo.gif)
+
+[Watch the 30-second walkthrough in full quality (MP4)](docs/videos/devpilot-walkthrough.mp4)
 
 | Planted bug | What the agent reports |
 |---|---|
@@ -245,7 +247,7 @@ Open `http://localhost:3000`, create an account and sign in.
 ├── sample-api/                # Target e-commerce API with toggleable defect injection hooks
 │   └── tests/                 # Target API tests (45 tests)
 ├── sample-data/               # Sample OpenAPI specs, QA guidelines, and historical bug reports
-├── docs/images/               # README screenshots and demo GIF
+├── docs/                      # README screenshots, demo GIF and walkthrough video
 ├── scripts/
 │   ├── run_tests.py           # Unified test runner across backend and target API
 │   └── capture_replay.py      # Records a real demo session for the GitHub Pages replay

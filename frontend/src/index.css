@@ -241,7 +241,7 @@ code,
   display: flex;
   flex-direction: column;
   gap: 24px;
-  animation: rise 360ms var(--ease) both;
+  animation: rise 360ms var(--ease) backwards; /* no fill afterwards: a lingering transform would trap fixed dialogs */
 }
 
 .page-header {
