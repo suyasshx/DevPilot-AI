@@ -1,16 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Upload,
-  FileCode,
-  Search,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Play,
-  FileText,
-  AlertCircle,
-  Tag,
-} from 'lucide-react';
+import { Upload, Search, ChevronDown, ChevronRight, Play, AlertCircle, CheckCircle2, Lock, Loader2 } from 'lucide-react';
 import { Project, ApiSpecification, ApiEndpoint } from '../types/api';
 import { api } from '../services/api';
 
@@ -22,13 +11,9 @@ interface SpecsViewProps {
   onSelectEndpointForTest: (ep: ApiEndpoint) => void;
 }
 
-export const SpecsView: React.FC<SpecsViewProps> = ({
-  project,
-  specs,
-  endpoints,
-  onSpecUploaded,
-  onSelectEndpointForTest,
-}) => {
+const METHODS = ['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+
+export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints, onSpecUploaded, onSelectEndpointForTest }) => {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
@@ -42,182 +27,109 @@ export const SpecsView: React.FC<SpecsViewProps> = ({
     setUploading(true);
     setUploadError(null);
     setUploadSuccess(null);
-
     try {
       const res = await api.uploadSpec(project.id, file);
-      setUploadSuccess(`Successfully ingested specification: "${res.title}" (v${res.version})`);
+      setUploadSuccess(`Added ${res.title} (v${res.version})`);
       onSpecUploaded();
     } catch (err: any) {
-      setUploadError(err.message || 'Failed to upload specification');
+      setUploadError(err.message || 'The file could not be read as an OpenAPI contract');
     } finally {
       setUploading(false);
       e.target.value = '';
     }
   };
 
-  const filteredEndpoints = endpoints.filter((ep) => {
-    const matchesMethod = selectedMethod === 'ALL' || ep.method.toUpperCase() === selectedMethod;
-    const matchesSearch =
-      ep.path.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (ep.summary || '').toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesMethod && matchesSearch;
-  });
-
-  const methods = ['ALL', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
+  const q = searchQuery.toLowerCase();
+  const filteredEndpoints = endpoints.filter(
+    (ep) =>
+      (selectedMethod === 'ALL' || ep.method.toUpperCase() === selectedMethod) &&
+      (ep.path.toLowerCase().includes(q) || (ep.summary || '').toLowerCase().includes(q))
+  );
+  const methodsPresent = METHODS.filter((m) => m === 'ALL' || endpoints.some((ep) => ep.method.toUpperCase() === m));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Upload Specification Banner */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-          <div>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <FileCode size={22} color="var(--accent-cyan)" />
-              <span>OpenAPI Specification Ingestion</span>
-            </h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', maxWidth: '650px' }}>
-              Upload any OpenAPI 3.0/3.1 or Swagger 2.0 specification (<code style={{ color: 'var(--accent-cyan)' }}>.json</code> or <code style={{ color: 'var(--accent-cyan)' }}>.yaml</code>) to extract all routes, contract schemas, and parameter constraints for this project.
-            </p>
-          </div>
-
-          <div>
-            <label
-              htmlFor="spec-file-input"
-              className={`btn btn-primary ${uploading ? 'animate-pulse' : ''}`}
-              style={{ cursor: uploading ? 'wait' : 'pointer' }}
-            >
-              <Upload size={16} />
-              <span>{uploading ? 'Ingesting Contract...' : 'Upload OpenAPI Spec'}</span>
-            </label>
-            <input
-              id="spec-file-input"
-              type="file"
-              accept=".json,.yaml,.yml"
-              style={{ display: 'none' }}
-              onChange={handleFileUpload}
-              disabled={uploading}
-            />
-          </div>
+    <div className="page">
+      <header className="page-header">
+        <div>
+          <h1>Endpoints</h1>
+          <p className="lead">
+            Upload an OpenAPI 3.x or Swagger 2.0 file (<code>.json</code> or <code>.yaml</code>). The agent reads each
+            route's parameters, request body and documented responses from it.
+          </p>
         </div>
+        <div>
+          <label htmlFor="spec-file-input" className="btn btn-primary" style={{ cursor: uploading ? 'wait' : 'pointer' }}>
+            {uploading ? <Loader2 size={16} strokeWidth={1.5} className="spin" /> : <Upload size={16} strokeWidth={1.5} />}
+            {uploading ? 'Reading contract' : 'Upload contract'}
+          </label>
+          <input
+            id="spec-file-input"
+            type="file"
+            accept=".json,.yaml,.yml"
+            style={{ display: 'none' }}
+            onChange={handleFileUpload}
+            disabled={uploading}
+          />
+        </div>
+      </header>
 
-        {uploadError && (
-          <div
-            style={{
-              marginTop: '16px',
-              padding: '12px 16px',
-              borderRadius: '8px',
-              background: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid var(--accent-red)',
-              color: 'var(--accent-red-bright)',
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <AlertCircle size={18} />
-            <span>{uploadError}</span>
-          </div>
-        )}
+      {uploadError && (
+        <div className="notice notice-error" role="alert">
+          <AlertCircle size={16} strokeWidth={1.5} />
+          <span>{uploadError}</span>
+        </div>
+      )}
+      {uploadSuccess && (
+        <div className="notice notice-success" role="status">
+          <CheckCircle2 size={16} strokeWidth={1.5} />
+          <span>{uploadSuccess}</span>
+        </div>
+      )}
 
-        {uploadSuccess && (
-          <div
-            style={{
-              marginTop: '16px',
-              padding: '12px 16px',
-              borderRadius: '8px',
-              background: 'rgba(52, 211, 153, 0.15)',
-              border: '1px solid var(--accent-green-bright)',
-              color: 'var(--accent-green-bright)',
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <CheckCircle2 size={18} />
-            <span>{uploadSuccess}</span>
-          </div>
-        )}
-
-        {/* Existing Specs Tags */}
-        {specs.length > 0 && (
-          <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--border-subtle)' }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '8px', fontWeight: 600 }}>
-              Active Specifications for {project.name}:
-            </div>
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              {specs.map((s) => (
-                <div
-                  key={s.id}
-                  style={{
-                    background: 'var(--bg-elevated)',
-                    border: '1px solid var(--border-subtle)',
-                    padding: '6px 12px',
-                    borderRadius: '6px',
-                    fontSize: '0.8rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                  }}
-                >
-                  <FileText size={14} color="var(--accent-cyan)" />
-                  <span style={{ fontWeight: 600 }}>{s.title}</span>
-                  <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>v{s.version}</span>
-                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                    ({s.checksum_sha256.substring(0, 8)}...)
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Discovered Endpoints Explorer */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
+      <section className="card card-flush">
+        <div className="card-header" style={{ padding: '16px 20px', marginBottom: 0, borderBottom: '1px solid var(--border)' }}>
           <div>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700 }}>Discovered Endpoints ({filteredEndpoints.length})</h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Select an endpoint to inspect its request/response schemas or launch autonomous test generation.
-            </p>
+            <h2 className="card-title">
+              {filteredEndpoints.length} endpoint{filteredEndpoints.length === 1 ? '' : 's'}
+            </h2>
+            {specs.length > 0 && (
+              <div className="card-subtitle">
+                {specs.map((s, i) => (
+                  <span key={s.id}>
+                    {i > 0 && ', '}
+                    {s.title} <span className="mono">v{s.version}</span>{' '}
+                    <span className="mono" title={s.checksum_sha256}>
+                      · {s.checksum_sha256.substring(0, 8)}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {/* Method filter pills */}
-            <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-elevated)', padding: '3px', borderRadius: '8px' }}>
-              {methods.map((m) => (
+          <div className="actions">
+            <div className="seg" role="tablist" aria-label="Filter by method">
+              {methodsPresent.map((m) => (
                 <button
                   key={m}
                   id={`filter-method-${m}`}
+                  role="tab"
+                  aria-selected={selectedMethod === m}
+                  className={`${selectedMethod === m ? 'active' : ''}${m === 'ALL' ? '' : ' mono'}`}
+                  style={m === 'ALL' ? undefined : { fontSize: '12px' }}
                   onClick={() => setSelectedMethod(m)}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    background: selectedMethod === m ? 'var(--accent-cyan)' : 'transparent',
-                    color: selectedMethod === m ? '#090d16' : 'var(--text-secondary)',
-                    transition: 'all 0.15s ease',
-                  }}
                 >
-                  {m}
+                  {m === 'ALL' ? 'All' : m}
                 </button>
               ))}
             </div>
-
-            {/* Search */}
-            <div style={{ position: 'relative' }}>
-              <Search size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '10px', top: '12px' }} />
+            <div className="input-icon" style={{ width: '200px' }}>
+              <Search size={14} strokeWidth={1.5} />
               <input
                 id="input-search-endpoints"
                 type="text"
                 className="input"
-                style={{ paddingLeft: '32px', width: '220px', fontSize: '0.82rem' }}
-                placeholder="Search endpoints..."
+                placeholder="Search"
+                aria-label="Search endpoints"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -225,134 +137,81 @@ export const SpecsView: React.FC<SpecsViewProps> = ({
           </div>
         </div>
 
-        {/* Endpoints List */}
         {filteredEndpoints.length === 0 ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-            No endpoints found. Upload an OpenAPI specification above to populate endpoints.
+          <div className="empty">
+            {endpoints.length === 0 ? 'No endpoints yet. Upload an OpenAPI contract to list them here' : 'No endpoints match'}
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div className="list">
             {filteredEndpoints.map((ep) => {
               const isExpanded = expandedEndpointId === ep.id;
-              const methodLower = ep.method.toLowerCase();
               return (
-                <div key={ep.id} className="glass-card" style={{ overflow: 'hidden' }}>
+                <div key={ep.id} style={{ borderTop: '1px solid var(--border)' }} className="endpoint">
                   <div
-                    style={{
-                      padding: '12px 18px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      cursor: 'pointer',
-                      userSelect: 'none',
-                    }}
+                    className="list-row clickable"
+                    style={{ borderTop: 'none' }}
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
                     onClick={() => setExpandedEndpointId(isExpanded ? null : ep.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedEndpointId(isExpanded ? null : ep.id);
+                      }
+                    }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
-                      <span className={`badge badge-method-${methodLower}`} style={{ width: '60px', justifyContent: 'center' }}>
-                        {ep.method}
+                    {isExpanded ? (
+                      <ChevronDown size={16} strokeWidth={1.5} className="muted" style={{ flexShrink: 0 }} />
+                    ) : (
+                      <ChevronRight size={16} strokeWidth={1.5} className="muted" style={{ flexShrink: 0 }} />
+                    )}
+                    <span className="method">{ep.method}</span>
+                    <span className="path">{ep.path}</span>
+                    {ep.auth_required && (
+                      <span title="Requires authentication" style={{ display: 'inline-flex' }}>
+                        <Lock size={14} strokeWidth={1.5} className="muted" />
                       </span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, fontSize: '0.9rem', color: '#fff' }}>
-                        {ep.path}
-                      </span>
-                      {ep.summary && (
-                        <span style={{ color: 'var(--text-secondary)', fontSize: '0.82rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          &bull; {ep.summary}
-                        </span>
-                      )}
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <button
-                        id={`btn-test-endpoint-${ep.id}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectEndpointForTest(ep);
-                        }}
-                        className="btn btn-primary"
-                        style={{ padding: '5px 12px', fontSize: '0.78rem' }}
-                      >
-                        <Play size={12} fill="#fff" />
-                        <span>Test Endpoint</span>
-                      </button>
-
-                      {isExpanded ? <ChevronDown size={18} color="var(--text-muted)" /> : <ChevronRight size={18} color="var(--text-muted)" />}
-                    </div>
+                    )}
+                    <span
+                      className="secondary"
+                      style={{ fontSize: '13px', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    >
+                      {ep.summary}
+                    </span>
+                    <button
+                      id={`btn-test-endpoint-${ep.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectEndpointForTest(ep);
+                      }}
+                      className="btn btn-ghost btn-sm"
+                    >
+                      <Play size={14} strokeWidth={1.5} />
+                      Run agent
+                    </button>
                   </div>
 
-                  {/* Expanded Contract Schemas */}
                   {isExpanded && (
                     <div
                       style={{
-                        padding: '16px 18px',
-                        background: 'rgba(0, 0, 0, 0.25)',
-                        borderTop: '1px solid var(--border-subtle)',
+                        padding: '4px 20px 20px 52px',
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
                         gap: '16px',
                       }}
                     >
-                      {/* Parameters Schema */}
-                      <div>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                          Parameters (Path / Query / Header)
-                        </div>
-                        <pre
-                          style={{
-                            background: 'var(--bg-base)',
-                            padding: '10px',
-                            borderRadius: '6px',
-                            fontSize: '0.74rem',
-                            fontFamily: 'var(--font-mono)',
-                            maxHeight: '180px',
-                            overflowY: 'auto',
-                            color: '#94a3b8',
-                          }}
-                        >
-                          {JSON.stringify(ep.parameters_schema || [], null, 2)}
-                        </pre>
+                      <div className="field">
+                        <span className="field-label">Parameters</span>
+                        <pre className="code-block">{JSON.stringify(ep.parameters_schema || [], null, 2)}</pre>
                       </div>
-
-                      {/* Request Body Schema */}
-                      <div>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                          Request Body Schema
-                        </div>
-                        <pre
-                          style={{
-                            background: 'var(--bg-base)',
-                            padding: '10px',
-                            borderRadius: '6px',
-                            fontSize: '0.74rem',
-                            fontFamily: 'var(--font-mono)',
-                            maxHeight: '180px',
-                            overflowY: 'auto',
-                            color: '#94a3b8',
-                          }}
-                        >
-                          {JSON.stringify(ep.request_body_schema || {}, null, 2)}
-                        </pre>
+                      <div className="field">
+                        <span className="field-label">Request body</span>
+                        <pre className="code-block">{JSON.stringify(ep.request_body_schema || {}, null, 2)}</pre>
                       </div>
-
-                      {/* Responses Schema */}
-                      <div>
-                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                          Contract Response Statuses
-                        </div>
-                        <pre
-                          style={{
-                            background: 'var(--bg-base)',
-                            padding: '10px',
-                            borderRadius: '6px',
-                            fontSize: '0.74rem',
-                            fontFamily: 'var(--font-mono)',
-                            maxHeight: '180px',
-                            overflowY: 'auto',
-                            color: '#94a3b8',
-                          }}
-                        >
-                          {JSON.stringify(ep.responses_schema || {}, null, 2)}
-                        </pre>
+                      <div className="field">
+                        <span className="field-label">Documented responses</span>
+                        <pre className="code-block">{JSON.stringify(ep.responses_schema || {}, null, 2)}</pre>
                       </div>
                     </div>
                   )}
@@ -361,7 +220,7 @@ export const SpecsView: React.FC<SpecsViewProps> = ({
             })}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };

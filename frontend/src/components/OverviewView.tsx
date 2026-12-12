@@ -1,16 +1,7 @@
 import React from 'react';
-import {
-  FileCode,
-  BookOpen,
-  PlayCircle,
-  Activity,
-  CheckCircle2,
-  XCircle,
-  ExternalLink,
-  ArrowRight,
-  ShieldCheck,
-} from 'lucide-react';
+import { Play, ArrowRight } from 'lucide-react';
 import { Project, ApiSpecification, ApiEndpoint, KnowledgeDocument, TestRun } from '../types/api';
+import { RunCells } from './ui';
 
 interface OverviewViewProps {
   project: Project;
@@ -21,256 +12,142 @@ interface OverviewViewProps {
   onNavigate: (tab: string) => void;
 }
 
-export const OverviewView: React.FC<OverviewViewProps> = ({
-  project,
-  specs,
-  endpoints,
-  documents,
-  runs,
-  onNavigate,
-}) => {
-  const totalRuns = runs.length;
+const STEPS = [
+  {
+    tab: 'specs',
+    title: 'Upload the API contract',
+    text: 'An OpenAPI or Swagger file. Every route, parameter, request body and documented response is read from it.',
+  },
+  {
+    tab: 'knowledge',
+    title: 'Add test rules and bug history',
+    text: 'Markdown notes, QA guidelines and past bug reports. The agent retrieves the relevant passages for each endpoint.',
+  },
+  {
+    tab: 'workflow',
+    title: 'Run the agent on an endpoint',
+    text: 'It writes tests, checks them against the contract, runs them and labels every failure.',
+  },
+];
+
+export const OverviewView: React.FC<OverviewViewProps> = ({ project, specs, endpoints, documents, runs, onNavigate }) => {
   const completedRuns = runs.filter((r) => r.status === 'completed');
   const avgPassRate =
     completedRuns.length > 0
       ? Math.round(completedRuns.reduce((acc, r) => acc + (r.pass_rate_pct || 0), 0) / completedRuns.length)
-      : 0;
+      : null;
+  const totalFailures = completedRuns.reduce((acc, r) => acc + r.failed_tests + r.error_tests, 0);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
-      {/* Top Banner */}
-      <div
-        className="glass-panel"
-        style={{
-          padding: '28px 32px',
-          background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.9) 0%, rgba(30, 41, 59, 0.8) 100%)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '20px',
-        }}
-      >
+    <div className="page">
+      <header className="page-header">
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-              Project Dashboard
-            </span>
-            <span style={{ width: '4px', height: '4px', borderRadius: '50%', background: 'var(--text-muted)' }} />
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-              {project.slug}
-            </span>
-          </div>
-          <h1 style={{ fontSize: '1.85rem', fontWeight: 800, color: '#fff', marginBottom: '8px' }}>
-            {project.name}
-          </h1>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', maxWidth: '650px' }}>
+          <div className="eyebrow mono">{project.slug}</div>
+          <h1>{project.name}</h1>
+          <p className="lead">
             {project.description ||
-              'Universal autonomous testing suite. Ingest any OpenAPI contract, ground with QA documentation, and execute deterministic tests with 5-way failure taxonomy classification.'}
+              'Upload an OpenAPI contract, add your test rules, and let the agent test each endpoint against what the contract promises.'}
           </p>
         </div>
+        <button id="btn-overview-launch" onClick={() => onNavigate('workflow')} className="btn btn-primary">
+          <Play size={16} strokeWidth={1.5} />
+          Run agent
+        </button>
+      </header>
 
-        <div style={{ display: 'flex', gap: '12px' }}>
-          <button
-            id="btn-overview-launch"
-            onClick={() => onNavigate('workflow')}
-            className="btn btn-primary"
-            style={{ padding: '12px 20px', fontSize: '0.92rem' }}
-          >
-            <PlayCircle size={18} />
-            <span>Launch QA Agent</span>
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '16px' }}>
-        <div className="glass-card" style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              API Endpoints
-            </span>
-            <FileCode size={20} color="var(--accent-cyan)" />
-          </div>
-          <div style={{ fontSize: '2.2rem', fontWeight: 800, color: '#fff', lineHeight: 1 }}>{endpoints.length}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            Across {specs.length} uploaded specification{specs.length === 1 ? '' : 's'}
+      <div className="grid-stats">
+        <div className="stat">
+          <div className="stat-label">Endpoints</div>
+          <div className="stat-value">{endpoints.length}</div>
+          <div className="stat-meta">
+            From {specs.length} contract{specs.length === 1 ? '' : 's'}
           </div>
         </div>
-
-        <div className="glass-card" style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              QA Documents
-            </span>
-            <BookOpen size={20} color="var(--accent-purple)" />
-          </div>
-          <div style={{ fontSize: '2.2rem', fontWeight: 800, color: '#fff', lineHeight: 1 }}>{documents.length}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            RAG vector search grounding docs
+        <div className="stat">
+          <div className="stat-label">Knowledge documents</div>
+          <div className="stat-value">{documents.length}</div>
+          <div className="stat-meta">Rules and bug reports</div>
+        </div>
+        <div className="stat">
+          <div className="stat-label">Runs</div>
+          <div className="stat-value">{runs.length}</div>
+          <div className="stat-meta">
+            {totalFailures} failing test{totalFailures === 1 ? '' : 's'} found
           </div>
         </div>
-
-        <div className="glass-card" style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              Total Executions
-            </span>
-            <Activity size={20} color="var(--accent-blue)" />
+        <div className="stat">
+          <div className="stat-label">Average pass rate</div>
+          <div className="stat-value">
+            {avgPassRate === null ? '–' : avgPassRate}
+            {avgPassRate !== null && <small>%</small>}
           </div>
-          <div style={{ fontSize: '2.2rem', fontWeight: 800, color: '#fff', lineHeight: 1 }}>{totalRuns}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            {completedRuns.length} completed sessions
-          </div>
-        </div>
-
-        <div className="glass-card" style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              Average Pass Rate
-            </span>
-            <ShieldCheck size={20} color="var(--accent-green-bright)" />
-          </div>
-          <div
-            style={{
-              fontSize: '2.2rem',
-              fontWeight: 800,
-              color: avgPassRate >= 80 ? 'var(--accent-green-bright)' : avgPassRate >= 50 ? 'var(--accent-amber)' : 'var(--accent-red-bright)',
-              lineHeight: 1,
-            }}
-          >
-            {avgPassRate}%
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            Across all test runs
+          <div className="stat-meta">
+            Across {completedRuns.length} completed run{completedRuns.length === 1 ? '' : 's'}
           </div>
         </div>
       </div>
 
-      {/* Quick Flow Guidance */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '16px' }}>Three-Step Testing Pipeline</h2>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
-          <div
-            className="glass-card"
-            style={{ padding: '20px', cursor: 'pointer' }}
-            onClick={() => onNavigate('specs')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-cyan)', marginBottom: '8px' }}>
-              <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>01.</span>
-              <span style={{ fontWeight: 700 }}>Upload API Spec</span>
-              <ArrowRight size={14} style={{ marginLeft: 'auto' }} />
-            </div>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Add any OpenAPI / Swagger JSON or YAML specification. Automatically extracts endpoints, parameters, and contract schemas.
-            </p>
+      <div className="grid-main">
+        <section className="card card-flush">
+          <div className="card-header" style={{ padding: '16px 20px 0', marginBottom: '8px' }}>
+            <h2 className="card-title">Recent runs</h2>
+            {runs.length > 0 && (
+              <button onClick={() => onNavigate('runs')} className="btn btn-ghost btn-sm">
+                All runs
+                <ArrowRight size={14} strokeWidth={1.5} />
+              </button>
+            )}
           </div>
-
-          <div
-            className="glass-card"
-            style={{ padding: '20px', cursor: 'pointer' }}
-            onClick={() => onNavigate('knowledge')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-purple)', marginBottom: '8px' }}>
-              <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>02.</span>
-              <span style={{ fontWeight: 700 }}>Add QA Guidelines</span>
-              <ArrowRight size={14} style={{ marginLeft: 'auto' }} />
-            </div>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Upload testing rules, bug reports, or defect notes. The agent uses RAG embeddings to ground test generation in your rules.
-            </p>
-          </div>
-
-          <div
-            className="glass-card"
-            style={{ padding: '20px', cursor: 'pointer' }}
-            onClick={() => onNavigate('workflow')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-green-bright)', marginBottom: '8px' }}>
-              <span style={{ fontWeight: 800, fontSize: '0.9rem' }}>03.</span>
-              <span style={{ fontWeight: 700 }}>Run Autonomous QA</span>
-              <ArrowRight size={14} style={{ marginLeft: 'auto' }} />
-            </div>
-            <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Select target endpoint and base URL. Watch the LangGraph agent generate, validate, execute, and classify defects live.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Recent Runs Glance */}
-      {runs.length > 0 && (
-        <div className="glass-panel" style={{ padding: '24px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-            <h2 style={{ fontSize: '1.15rem', fontWeight: 700 }}>Recent Execution Runs</h2>
-            <button
-              onClick={() => onNavigate('runs')}
-              className="btn btn-outline"
-              style={{ padding: '6px 12px', fontSize: '0.8rem' }}
-            >
-              <span>View All</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {runs.slice(0, 5).map((r) => (
-              <div
-                key={r.id}
-                className="glass-card"
-                style={{
-                  padding: '14px 18px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: '12px',
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '0.88rem' }}>
-                      {r.run_uuid}
-                    </span>
-                    <span
-                      style={{
-                        padding: '2px 8px',
-                        borderRadius: '4px',
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        textTransform: 'uppercase',
-                        background: r.status === 'completed' ? 'rgba(52, 211, 153, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                        color: r.status === 'completed' ? 'var(--accent-green-bright)' : 'var(--accent-red-bright)',
-                      }}
-                    >
-                      {r.status}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                    Target: {r.target_base_url} &bull; {r.total_tests} Tests ({r.passed_tests} passed, {r.failed_tests} failed)
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontWeight: 800, fontSize: '1.1rem', color: r.pass_rate_pct >= 80 ? 'var(--accent-green-bright)' : 'var(--accent-red-bright)' }}>
-                      {r.pass_rate_pct}%
+          {runs.length === 0 ? (
+            <div className="empty">No runs yet. Run the agent on an endpoint and its results appear here</div>
+          ) : (
+            <div className="list">
+              {runs.slice(0, 5).map((r) => (
+                <div key={r.id} className="list-row clickable" onClick={() => onNavigate('runs')}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <span className="mono" style={{ fontSize: '13px' }}>
+                        {r.run_uuid}
+                      </span>
+                      {r.status !== 'completed' && <span className="status fail">{r.status}</span>}
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Pass Rate</div>
+                    <div className="muted" style={{ fontSize: '12px', marginTop: '4px' }}>
+                      {r.total_tests} tests · {r.passed_tests} passed · {r.failed_tests + r.error_tests} failing
+                    </div>
                   </div>
-                  <button
-                    onClick={() => onNavigate('runs')}
-                    className="btn btn-outline"
-                    style={{ padding: '6px 12px', fontSize: '0.78rem' }}
-                  >
-                    Inspect
-                  </button>
+                  <RunCells run={r} />
+                  <div className="num" style={{ width: '48px', textAlign: 'right', fontSize: '15px' }}>
+                    {r.pass_rate_pct}%
+                  </div>
                 </div>
-              </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <h2 className="card-title" style={{ marginBottom: '16px' }}>
+            How it works
+          </h2>
+          <ol style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {STEPS.map((s, i) => (
+              <li key={s.tab} style={{ display: 'grid', gridTemplateColumns: '20px 1fr', gap: '12px' }}>
+                <span className="mono muted" style={{ fontSize: '12px', lineHeight: '20px' }}>
+                  0{i + 1}
+                </span>
+                <div>
+                  <button type="button" className="link-button" style={{ fontWeight: 500 }} onClick={() => onNavigate(s.tab)}>
+                    {s.title}
+                  </button>
+                  <p className="secondary" style={{ fontSize: '13px', marginTop: '4px' }}>
+                    {s.text}
+                  </p>
+                </div>
+              </li>
             ))}
-          </div>
-        </div>
-      )}
+          </ol>
+        </section>
+      </div>
     </div>
   );
 };

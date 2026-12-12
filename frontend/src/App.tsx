@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Loader2 } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { OverviewView } from './components/OverviewView';
 import { SpecsView } from './components/SpecsView';
@@ -81,7 +82,7 @@ export function App() {
         setSelectedProject(projs[0]);
       } else if (projs.length === 0) {
         // Auto-initialize a default project so the user has an immediate workspace
-        const initial = await api.createProject('My API Project', 'Universal API Testing Workspace');
+        const initial = await api.createProject('My API project', 'Upload an OpenAPI contract to start testing.');
         setProjects([initial]);
         setSelectedProject(initial);
       }
@@ -134,11 +135,9 @@ export function App() {
 
   if (!selectedProject) {
     return (
-      <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-base)' }}>
-        <div style={{ textAlign: 'center', color: 'var(--text-secondary)' }}>
-          <div className="animate-spin" style={{ width: '32px', height: '32px', border: '3px solid var(--accent-cyan)', borderTopColor: 'transparent', borderRadius: '50%', margin: '0 auto 16px' }} />
-          <div>Loading DevPilot AI Platform...</div>
-        </div>
+      <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: 'var(--text-secondary)' }}>
+        <Loader2 size={16} strokeWidth={1.5} className="spin" />
+        <span>Loading your workspace</span>
       </div>
     );
   }
@@ -164,7 +163,9 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="main-content" id="main-content-viewport">
+        <div className="main-inner">
         {user?.is_demo && <DemoBanner onNavigate={setCurrentTab} />}
+        <div key={currentTab}>
         {currentTab === 'overview' && (
           <OverviewView
             project={selectedProject}
@@ -213,6 +214,8 @@ export function App() {
             onRefreshRuns={() => refreshProjectData(selectedProject.id)}
           />
         )}
+        </div>
+        </div>
       </main>
 
       {user && (
