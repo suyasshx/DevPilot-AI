@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyRound, LogIn, MailCheck, PlayCircle, UserPlus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ListChecks, Loader2, Play } from 'lucide-react';
 import { auth, AuthUser, PublicMeta } from '../services/api';
 import { LIVE_DEMO_URL } from '../services/replay';
 
@@ -10,25 +10,7 @@ interface AuthViewProps {
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify';
 
-const labelStyle: React.CSSProperties = {
-  display: 'block',
-  fontSize: '0.8rem',
-  fontWeight: 600,
-  color: 'var(--text-secondary)',
-  marginBottom: '6px',
-};
-
-const linkButtonStyle: React.CSSProperties = {
-  background: 'none',
-  border: 'none',
-  color: 'var(--accent-cyan)',
-  cursor: 'pointer',
-  fontWeight: 600,
-  padding: 0,
-  fontSize: 'inherit',
-};
-
-const PASSWORD_HINT = 'At least 10 characters, with 3 of: lowercase, uppercase, digit, symbol.';
+const PASSWORD_HINT = 'At least 10 characters, using 3 of: lowercase, uppercase, digits, symbols';
 
 /** Reads ?token= from /reset-password or /verify-email links, then removes it from the address bar. */
 function readLinkFromUrl(): { mode: Mode; token: string | null } {
@@ -42,7 +24,7 @@ function readLinkFromUrl(): { mode: Mode; token: string | null } {
 }
 
 const TITLES: Record<Mode, string> = {
-  login: 'Sign in to DevPilot AI',
+  login: 'Sign in',
   register: 'Create your account',
   forgot: 'Reset your password',
   reset: 'Choose a new password',
@@ -72,7 +54,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
     try {
       onAuthenticated(await auth.startDemo());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start the demo');
+      setError(err instanceof Error ? err.message : 'The demo could not be started');
       setStartingDemo(false);
     }
   };
@@ -151,7 +133,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
     }
   };
 
-  const Icon = { login: LogIn, register: UserPlus, forgot: KeyRound, reset: KeyRound, verify: MailCheck }[mode];
   const showEmail = mode === 'login' || mode === 'register' || mode === 'forgot';
   const showPassword = mode === 'login' || mode === 'register' || mode === 'reset';
   const isNewPassword = mode === 'register' || mode === 'reset';
@@ -162,195 +143,168 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
     reset: 'Set new password',
     verify: '',
   }[mode];
+  const replay = Boolean(meta?.replay);
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'var(--bg-base)',
-        padding: '16px',
-      }}
-    >
-      <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', padding: '28px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-          <Icon size={22} color="var(--accent-cyan)" />
-          <h1 style={{ fontSize: '1.25rem', fontWeight: 700 }}>{meta?.replay ? 'DevPilot AI demo' : TITLES[mode]}</h1>
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
+      <div style={{ width: '100%', maxWidth: '400px' }}>
+        <div className="brand" style={{ marginBottom: '24px' }}>
+          <ListChecks size={18} strokeWidth={2} />
+          <span>DevPilot AI</span>
         </div>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '20px' }}>
-          {mode === 'login' && (meta?.replay
-            ? 'An autonomous agent that tests APIs from their OpenAPI contract.'
-            : 'Use the email and password you registered with.')}
-          {mode === 'register' && 'Your projects are private to your account.'}
-          {mode === 'forgot' && "Enter your account's email and we'll send you a reset link."}
-          {mode === 'reset' && 'This will sign you out on every other device.'}
-          {mode === 'verify' && 'One moment...'}
-        </p>
 
-        {error && (
-          <div
-            role="alert"
-            style={{
-              padding: '10px 14px',
-              borderRadius: '8px',
-              background: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid var(--accent-red)',
-              color: 'var(--accent-red-bright)',
-              fontSize: '0.85rem',
-              marginBottom: '16px',
-            }}
-          >
-            {error}
-            {needsVerification && (
-              <div style={{ marginTop: '6px' }}>
-                <button type="button" style={linkButtonStyle} onClick={resendVerification}>
-                  Resend confirmation email
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        <div className="card" style={{ padding: '24px' }}>
+          <h1 style={{ fontSize: '22px', lineHeight: '28px', fontWeight: 500 }}>
+            {replay ? 'See the agent at work' : TITLES[mode]}
+          </h1>
+          <p className="secondary" style={{ fontSize: '14px', lineHeight: '22px', marginTop: '8px', marginBottom: '20px' }}>
+            {mode === 'login' &&
+              (replay || meta?.demo_mode
+                ? 'An agent that tests an API against its OpenAPI contract and explains every failure it finds.'
+                : 'Use the email and password you registered with.')}
+            {mode === 'register' && 'Your projects are private to your account.'}
+            {mode === 'forgot' && "Enter your account's email and we'll send you a reset link."}
+            {mode === 'reset' && 'This signs you out on every other device.'}
+            {mode === 'verify' && 'Confirming your email'}
+          </p>
 
-        {notice && (
-          <div
-            role="status"
-            style={{
-              padding: '10px 14px',
-              borderRadius: '8px',
-              background: 'rgba(16, 185, 129, 0.12)',
-              border: '1px solid var(--accent-green)',
-              color: 'var(--accent-green-bright)',
-              fontSize: '0.85rem',
-              marginBottom: '16px',
-            }}
-          >
-            {notice}
-          </div>
-        )}
-
-        {meta?.demo_mode && mode === 'login' && (
-          <div style={{ marginBottom: '20px' }}>
-            <button
-              id="btn-try-demo"
-              type="button"
-              className="btn btn-primary"
-              onClick={startDemo}
-              disabled={busy}
-              style={{ width: '100%', padding: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-            >
-              <PlayCircle size={18} />
-              {startingDemo
-                ? 'Preparing your demo workspace...'
-                : meta.replay
-                  ? 'Open the demo'
-                  : 'Try the live demo (no sign-up)'}
-            </button>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '8px', textAlign: 'center' }}>
-              {meta.replay
-                ? 'A recorded session of the real agent testing a sample API with 4 planted bugs.'
-                : 'Opens a private, temporary workspace with a sample API that has 4 planted bugs.'}
-            </p>
-            {meta.replay && LIVE_DEMO_URL && (
-              <p style={{ fontSize: '0.8rem', marginTop: '10px', textAlign: 'center' }}>
-                <a href={LIVE_DEMO_URL} style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>
-                  Prefer the live version? Run the agent for real
-                </a>
-              </p>
-            )}
-            {!meta.replay && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '18px', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
-                <span style={{ flex: 1, height: '1px', background: 'var(--border-subtle)' }} />
-                or sign in
-                <span style={{ flex: 1, height: '1px', background: 'var(--border-subtle)' }} />
-              </div>
-            )}
-          </div>
-        )}
-
-        {mode !== 'verify' && !meta?.replay && (
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {showEmail && (
+          {error && (
+            <div role="alert" className="notice notice-error" style={{ marginBottom: '16px' }}>
+              <AlertCircle size={16} strokeWidth={1.5} />
               <div>
-                <label htmlFor="input-auth-email" style={labelStyle}>Email</label>
-                <input
-                  id="input-auth-email"
-                  type="email"
-                  className="input"
-                  autoComplete="email"
-                  maxLength={254}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  autoFocus
-                />
-              </div>
-            )}
-
-            {mode === 'register' && (
-              <div>
-                <label htmlFor="input-auth-username" style={labelStyle}>Username</label>
-                <input
-                  id="input-auth-username"
-                  type="text"
-                  className="input"
-                  autoComplete="username"
-                  pattern="[A-Za-z0-9_.\-]{3,50}"
-                  title="3-50 characters: letters, digits, dot, dash or underscore"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                />
-              </div>
-            )}
-
-            {showPassword && (
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <label htmlFor="input-auth-password" style={labelStyle}>
-                    {mode === 'reset' ? 'New password' : 'Password'}
-                  </label>
-                  {mode === 'login' && (
-                    <button
-                      id="btn-auth-forgot"
-                      type="button"
-                      style={{ ...linkButtonStyle, fontSize: '0.78rem' }}
-                      onClick={() => switchMode('forgot')}
-                    >
-                      Forgot password?
+                {error}
+                {needsVerification && (
+                  <div style={{ marginTop: '4px' }}>
+                    <button type="button" className="link-button" onClick={resendVerification}>
+                      Resend confirmation email
                     </button>
-                  )}
-                </div>
-                <input
-                  id="input-auth-password"
-                  type="password"
-                  className="input"
-                  autoComplete={isNewPassword ? 'new-password' : 'current-password'}
-                  minLength={isNewPassword ? 10 : 1}
-                  maxLength={72}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  autoFocus={mode === 'reset'}
-                />
-                {isNewPassword && (
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '6px' }}>{PASSWORD_HINT}</div>
+                  </div>
                 )}
               </div>
-            )}
+            </div>
+          )}
 
-            <button id="btn-auth-submit" type="submit" className="btn btn-primary" disabled={busy}>
-              {loading ? 'Please wait...' : submitLabel}
-            </button>
-          </form>
-        )}
+          {notice && (
+            <div role="status" className="notice notice-success" style={{ marginBottom: '16px' }}>
+              <CheckCircle2 size={16} strokeWidth={1.5} />
+              <span>{notice}</span>
+            </div>
+          )}
 
-        <div style={{ marginTop: '18px', fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
-          {mode === 'login' && meta?.registration_open !== false && !meta?.replay && (
+          {meta?.demo_mode && mode === 'login' && (
+            <div style={{ marginBottom: replay ? 0 : '20px' }}>
+              <button
+                id="btn-try-demo"
+                type="button"
+                className="btn btn-primary btn-lg btn-block"
+                onClick={startDemo}
+                disabled={busy}
+              >
+                {startingDemo ? <Loader2 size={16} strokeWidth={1.5} className="spin" /> : <Play size={16} strokeWidth={1.5} />}
+                {startingDemo ? 'Preparing your workspace' : replay ? 'Open the demo' : 'Try the live demo'}
+              </button>
+              <p className="muted" style={{ fontSize: '12px', lineHeight: '16px', marginTop: '8px', textAlign: 'center' }}>
+                {replay
+                  ? 'A recorded session of the real agent testing a sample API with 4 planted bugs'
+                  : 'No sign-up. A private workspace with a sample API that has 4 planted bugs'}
+              </p>
+              {replay && LIVE_DEMO_URL && (
+                <p style={{ fontSize: '13px', marginTop: '16px', textAlign: 'center' }}>
+                  <a href={LIVE_DEMO_URL}>Run the live version instead</a>
+                </p>
+              )}
+              {!replay && (
+                <div className="muted" style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '20px', fontSize: '12px' }}>
+                  <span style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+                  or sign in
+                  <span style={{ flex: 1, height: '1px', background: 'var(--border)' }} />
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode !== 'verify' && !replay && (
+            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {showEmail && (
+                <div className="field">
+                  <label htmlFor="input-auth-email" className="field-label">Email</label>
+                  <input
+                    id="input-auth-email"
+                    type="email"
+                    className="input"
+                    autoComplete="email"
+                    maxLength={254}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+              )}
+
+              {mode === 'register' && (
+                <div className="field">
+                  <label htmlFor="input-auth-username" className="field-label">Username</label>
+                  <input
+                    id="input-auth-username"
+                    type="text"
+                    className="input"
+                    autoComplete="username"
+                    pattern="[A-Za-z0-9_.\-]{3,50}"
+                    title="3-50 characters: letters, digits, dot, dash or underscore"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
+
+              {showPassword && (
+                <div className="field">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                    <label htmlFor="input-auth-password" className="field-label">
+                      {mode === 'reset' ? 'New password' : 'Password'}
+                    </label>
+                    {mode === 'login' && (
+                      <button
+                        id="btn-auth-forgot"
+                        type="button"
+                        className="link-button"
+                        style={{ fontSize: '13px' }}
+                        onClick={() => switchMode('forgot')}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="input-auth-password"
+                    type="password"
+                    className="input"
+                    autoComplete={isNewPassword ? 'new-password' : 'current-password'}
+                    minLength={isNewPassword ? 10 : 1}
+                    maxLength={72}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    autoFocus={mode === 'reset'}
+                  />
+                  {isNewPassword && <div className="field-hint">{PASSWORD_HINT}</div>}
+                </div>
+              )}
+
+              <button id="btn-auth-submit" type="submit" className="btn btn-primary btn-block" disabled={busy}>
+                {loading ? <Loader2 size={16} strokeWidth={1.5} className="spin" /> : submitLabel}
+              </button>
+            </form>
+          )}
+        </div>
+
+        <div className="secondary" style={{ marginTop: '16px', fontSize: '13px', textAlign: 'center' }}>
+          {mode === 'login' && meta?.registration_open !== false && !replay && (
             <>
-              Don&apos;t have an account?{' '}
-              <button id="btn-auth-switch-mode" type="button" style={linkButtonStyle} onClick={() => switchMode('register')}>
+              No account yet?{' '}
+              <button id="btn-auth-switch-mode" type="button" className="link-button" onClick={() => switchMode('register')}>
                 Create one
               </button>
             </>
@@ -358,13 +312,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
           {mode === 'register' && (
             <>
               Already have an account?{' '}
-              <button id="btn-auth-switch-mode" type="button" style={linkButtonStyle} onClick={() => switchMode('login')}>
+              <button id="btn-auth-switch-mode" type="button" className="link-button" onClick={() => switchMode('login')}>
                 Sign in
               </button>
             </>
           )}
           {(mode === 'forgot' || mode === 'reset') && (
-            <button type="button" style={linkButtonStyle} onClick={() => switchMode('login')}>
+            <button type="button" className="link-button" onClick={() => switchMode('login')}>
               Back to sign in
             </button>
           )}

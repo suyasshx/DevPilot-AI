@@ -61,8 +61,9 @@ def test_html_report_endpoints_lifecycle(client: TestClient, sample_spec_content
     assert "DevPilot AI" in html_content
     assert "Report Demo Project" in html_content
     assert run_uuid in html_content
-    assert "5-Way Failure Taxonomy Breakdown" in html_content
-    assert "Execution Audit Log Transcript" in html_content
+    assert "Outcome by failure type" in html_content
+    assert "Agent log" in html_content
+    assert "Status code" in html_content
 
     # Can also view by run_uuid
     report_uuid_resp = client.get(f"/api/v1/projects/{project_id}/runs/{run_uuid}/report.html")

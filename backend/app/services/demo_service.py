@@ -43,8 +43,8 @@ logger = logging.getLogger(__name__)
 
 SHOWCASE_PROJECT_NAME = "Demo: E-Commerce API"
 SHOWCASE_PROJECT_DESCRIPTION = (
-    "Showcase project: an e-commerce API with planted bugs. Open Execution Runs to see what "
-    "the QA agent found, or launch the agent yourself."
+    "A sample e-commerce API with 4 planted bugs. Open Runs to see what the agent found, "
+    "or run it yourself on any endpoint."
 )
 # Endpoints run when the account is created; together they surface all planted defects.
 SHOWCASE_RUNS: List[Tuple[str, str, str]] = [

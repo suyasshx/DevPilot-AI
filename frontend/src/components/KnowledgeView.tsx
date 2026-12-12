@@ -1,16 +1,5 @@
 import React, { useState } from 'react';
-import {
-  BookOpen,
-  Upload,
-  PlusCircle,
-  Search,
-  FileText,
-  Bug,
-  ShieldAlert,
-  CheckCircle2,
-  AlertCircle,
-  Sparkles,
-} from 'lucide-react';
+import { Upload, Plus, Search, FileText, Bug, ShieldCheck, CheckCircle2, AlertCircle, Loader2 } from 'lucide-react';
 import { Project, KnowledgeDocument } from '../types/api';
 import { api } from '../services/api';
 
@@ -20,25 +9,28 @@ interface KnowledgeViewProps {
   onDocumentAdded: () => void;
 }
 
-export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
-  project,
-  documents,
-  onDocumentAdded,
-}) => {
+const DOC_TYPES: Record<string, { label: string; icon: typeof FileText }> = {
+  qa_guideline: { label: 'Test rule', icon: FileText },
+  bug_report: { label: 'Bug report', icon: Bug },
+  auth_rule: { label: 'Auth rule', icon: ShieldCheck },
+};
+
+const docType = (t: string) => DOC_TYPES[t] || { label: t.replace(/_/g, ' '), icon: FileText };
+
+export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ project, documents, onDocumentAdded }) => {
   const [activeTab, setActiveTab] = useState<'docs' | 'search'>('docs');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // New Doc Form
   const [showAddForm, setShowAddForm] = useState(false);
   const [docTitle, setDocTitle] = useState('');
-  const [docType, setDocType] = useState('qa_guideline');
+  const [newDocType, setNewDocType] = useState('qa_guideline');
   const [docContent, setDocContent] = useState('');
 
-  // RAG Search Console
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -47,13 +39,12 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
     setUploading(true);
     setError(null);
     setSuccess(null);
-
     try {
-      await api.uploadDocument(project.id, file, docType);
-      setSuccess(`Uploaded and indexed "${file.name}" into RAG vector store.`);
+      await api.uploadDocument(project.id, file, newDocType);
+      setSuccess(`Added ${file.name}`);
       onDocumentAdded();
     } catch (err: any) {
-      setError(err.message || 'Failed to upload document');
+      setError(err.message || 'The file could not be added');
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -66,18 +57,17 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
     setUploading(true);
     setError(null);
     setSuccess(null);
-
     try {
       const blob = new Blob([docContent], { type: 'text/markdown' });
       const file = new File([blob], `${docTitle.toLowerCase().replace(/\s+/g, '_')}.md`);
-      await api.uploadDocument(project.id, file, docType);
-      setSuccess(`Indexed "${docTitle}" successfully into vector memory.`);
+      await api.uploadDocument(project.id, file, newDocType);
+      setSuccess(`Added ${docTitle}`);
       setDocTitle('');
       setDocContent('');
       setShowAddForm(false);
       onDocumentAdded();
     } catch (err: any) {
-      setError(err.message || 'Failed to save document');
+      setError(err.message || 'The document could not be saved');
     } finally {
       setUploading(false);
     }
@@ -88,301 +78,203 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
     if (!searchQuery.trim()) return;
     setSearching(true);
     try {
-      const results = await api.searchKnowledge(project.id, searchQuery, 4);
-      setSearchResults(results);
+      setSearchResults(await api.searchKnowledge(project.id, searchQuery, 4));
+      setSearched(true);
     } catch (err: any) {
-      setError('Search failed: ' + err.message);
+      setError(`Search failed: ${err.message}`);
     } finally {
       setSearching(false);
     }
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Top Banner */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px' }}>
-          <div>
-            <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <BookOpen size={22} color="var(--accent-purple)" />
-              <span>QA Knowledge Base & RAG Retrieval</span>
-            </h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.86rem', maxWidth: '650px' }}>
-              Upload test plans, defect history, or domain rules for <strong>{project.name}</strong>. The autonomous agent retrieves relevant chunks to ground negative, boundary, and regression tests.
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', gap: '10px' }}>
-            <button
-              id="btn-toggle-add-doc"
-              className="btn btn-outline"
-              onClick={() => setShowAddForm(!showAddForm)}
-            >
-              <PlusCircle size={16} />
-              <span>Write Guideline</span>
-            </button>
-
-            <label
-              htmlFor="doc-file-input"
-              className={`btn btn-primary ${uploading ? 'animate-pulse' : ''}`}
-              style={{ cursor: uploading ? 'wait' : 'pointer' }}
-            >
-              <Upload size={16} />
-              <span>{uploading ? 'Chunking & Embedding...' : 'Upload Doc (.md/.txt)'}</span>
-            </label>
-            <input
-              id="doc-file-input"
-              type="file"
-              accept=".md,.txt,.json"
-              style={{ display: 'none' }}
-              onChange={handleFileUpload}
-              disabled={uploading}
-            />
-          </div>
+    <div className="page">
+      <header className="page-header">
+        <div>
+          <h1>Knowledge</h1>
+          <p className="lead">
+            Test rules, past bug reports and auth rules for {project.name}. Before writing tests for an endpoint, the agent
+            retrieves the passages most relevant to it.
+          </p>
         </div>
+        <div className="actions">
+          <button id="btn-toggle-add-doc" className="btn btn-secondary" onClick={() => setShowAddForm(!showAddForm)}>
+            <Plus size={16} strokeWidth={1.5} />
+            Write a rule
+          </button>
+          <label htmlFor="doc-file-input" className="btn btn-primary" style={{ cursor: uploading ? 'wait' : 'pointer' }}>
+            {uploading ? <Loader2 size={16} strokeWidth={1.5} className="spin" /> : <Upload size={16} strokeWidth={1.5} />}
+            {uploading ? 'Indexing' : 'Upload file'}
+          </label>
+          <input
+            id="doc-file-input"
+            type="file"
+            accept=".md,.txt,.json"
+            style={{ display: 'none' }}
+            onChange={handleFileUpload}
+            disabled={uploading}
+          />
+        </div>
+      </header>
 
-        {error && (
-          <div
-            style={{
-              marginTop: '16px',
-              padding: '12px 16px',
-              borderRadius: '8px',
-              background: 'rgba(239, 68, 68, 0.15)',
-              border: '1px solid var(--accent-red)',
-              color: 'var(--accent-red-bright)',
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <AlertCircle size={18} />
-            <span>{error}</span>
-          </div>
-        )}
+      {error && (
+        <div className="notice notice-error" role="alert">
+          <AlertCircle size={16} strokeWidth={1.5} />
+          <span>{error}</span>
+        </div>
+      )}
+      {success && (
+        <div className="notice notice-success" role="status">
+          <CheckCircle2 size={16} strokeWidth={1.5} />
+          <span>{success}</span>
+        </div>
+      )}
 
-        {success && (
-          <div
-            style={{
-              marginTop: '16px',
-              padding: '12px 16px',
-              borderRadius: '8px',
-              background: 'rgba(52, 211, 153, 0.15)',
-              border: '1px solid var(--accent-green-bright)',
-              color: 'var(--accent-green-bright)',
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
-          >
-            <CheckCircle2 size={18} />
-            <span>{success}</span>
-          </div>
-        )}
-
-        {/* Add Document Inline Form */}
-        {showAddForm && (
-          <form
-            onSubmit={handleManualSubmit}
-            style={{
-              marginTop: '20px',
-              paddingTop: '20px',
-              borderTop: '1px solid var(--border-subtle)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '14px',
-            }}
-          >
-            <h4 style={{ fontSize: '0.95rem', fontWeight: 700 }}>Add Custom Documentation / Test Rule</h4>
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '14px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Document Title *
-                </label>
-                <input
-                  id="input-doc-title"
-                  type="text"
-                  className="input"
-                  placeholder="e.g. Rate Limiting Rules, Order Payment Defects"
-                  value={docTitle}
-                  onChange={(e) => setDocTitle(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Type
-                </label>
-                <select
-                  id="select-doc-type"
-                  className="select"
-                  value={docType}
-                  onChange={(e) => setDocType(e.target.value)}
-                >
-                  <option value="qa_guideline">QA Guideline</option>
-                  <option value="bug_report">Bug Report / Defect</option>
-                  <option value="auth_rule">Security & Auth Rule</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                Content (Markdown or Plain Text) *
+      {showAddForm && (
+        <form onSubmit={handleManualSubmit} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <h2 className="card-title">New document</h2>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', gap: '16px' }}>
+            <div className="field">
+              <label htmlFor="input-doc-title" className="field-label">
+                Title
               </label>
-              <textarea
-                id="textarea-doc-content"
-                className="textarea"
-                rows={5}
-                placeholder="Describe business logic, known edge-cases, validation rules, or past bug reproduction steps..."
-                value={docContent}
-                onChange={(e) => setDocContent(e.target.value)}
+              <input
+                id="input-doc-title"
+                type="text"
+                className="input"
+                placeholder="Order quantity rules"
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
                 required
               />
             </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-              <button type="button" className="btn btn-outline" onClick={() => setShowAddForm(false)}>
-                Cancel
-              </button>
-              <button id="btn-save-doc" type="submit" className="btn btn-primary" disabled={uploading}>
-                {uploading ? 'Indexing Chunks...' : 'Save & Index Document'}
-              </button>
+            <div className="field">
+              <label htmlFor="select-doc-type" className="field-label">
+                Type
+              </label>
+              <select id="select-doc-type" className="select" value={newDocType} onChange={(e) => setNewDocType(e.target.value)}>
+                <option value="qa_guideline">Test rule</option>
+                <option value="bug_report">Bug report</option>
+                <option value="auth_rule">Auth rule</option>
+              </select>
             </div>
-          </form>
-        )}
-      </div>
+          </div>
+          <div className="field">
+            <label htmlFor="textarea-doc-content" className="field-label">
+              Content
+            </label>
+            <textarea
+              id="textarea-doc-content"
+              className="textarea"
+              rows={6}
+              placeholder="Markdown or plain text: validation rules, edge cases, steps to reproduce a past bug"
+              value={docContent}
+              onChange={(e) => setDocContent(e.target.value)}
+              required
+            />
+          </div>
+          <div className="actions" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="btn btn-ghost" onClick={() => setShowAddForm(false)}>
+              Cancel
+            </button>
+            <button id="btn-save-doc" type="submit" className="btn btn-primary" disabled={uploading}>
+              {uploading ? 'Saving' : 'Save'}
+            </button>
+          </div>
+        </form>
+      )}
 
-      {/* Tabs: Documents List vs Semantic Search Console */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <div style={{ display: 'flex', gap: '12px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '12px', marginBottom: '20px' }}>
-          <button
-            id="tab-btn-docs"
-            onClick={() => setActiveTab('docs')}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              padding: '6px 14px',
-              borderRadius: '6px',
-              fontSize: '0.88rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              color: activeTab === 'docs' ? 'var(--accent-cyan)' : 'var(--text-secondary)',
-              borderBottom: activeTab === 'docs' ? '2px solid var(--accent-cyan)' : '2px solid transparent',
-            }}
-          >
-            Ingested Documents ({documents.length})
-          </button>
-
-          <button
-            id="tab-btn-search"
-            onClick={() => setActiveTab('search')}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              padding: '6px 14px',
-              borderRadius: '6px',
-              fontSize: '0.88rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              color: activeTab === 'search' ? 'var(--accent-cyan)' : 'var(--text-secondary)',
-              borderBottom: activeTab === 'search' ? '2px solid var(--accent-cyan)' : '2px solid transparent',
-            }}
-          >
-            <Sparkles size={15} />
-            <span>RAG Vector Search Console</span>
-          </button>
+      <section className="card card-flush">
+        <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--border)' }}>
+          <div className="seg" role="tablist">
+            <button
+              id="tab-btn-docs"
+              role="tab"
+              aria-selected={activeTab === 'docs'}
+              className={activeTab === 'docs' ? 'active' : ''}
+              onClick={() => setActiveTab('docs')}
+            >
+              Documents<span className="count">{documents.length}</span>
+            </button>
+            <button
+              id="tab-btn-search"
+              role="tab"
+              aria-selected={activeTab === 'search'}
+              className={activeTab === 'search' ? 'active' : ''}
+              onClick={() => setActiveTab('search')}
+            >
+              Try a search
+            </button>
+          </div>
         </div>
 
         {activeTab === 'docs' ? (
-          <div>
-            {documents.length === 0 ? (
-              <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                No documents found for this project. Upload markdown files or write guidelines above to power RAG retrieval.
-              </div>
-            ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
-                {documents.map((doc) => (
-                  <div key={doc.id} className="glass-card" style={{ padding: '16px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        {doc.doc_type === 'bug_report' ? (
-                          <Bug size={18} color="var(--accent-red-bright)" />
-                        ) : (
-                          <FileText size={18} color="var(--accent-cyan)" />
-                        )}
-                        <span style={{ fontWeight: 700, fontSize: '0.92rem' }}>{doc.title}</span>
-                      </div>
-                      <span
-                        style={{
-                          fontSize: '0.72rem',
-                          padding: '2px 8px',
-                          borderRadius: '4px',
-                          background: 'rgba(255,255,255,0.06)',
-                          color: 'var(--text-secondary)',
-                          textTransform: 'uppercase',
-                        }}
-                      >
-                        {doc.doc_type}
-                      </span>
-                    </div>
-
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      {doc.chunks_count ? `${doc.chunks_count} vector chunks indexed` : 'Embedded in vector database'}
-                    </div>
+          documents.length === 0 ? (
+            <div className="empty">No documents yet. Upload a Markdown file or write a rule</div>
+          ) : (
+            <div className="list">
+              {documents.map((doc) => {
+                const t = docType(doc.doc_type);
+                const Icon = t.icon;
+                return (
+                  <div key={doc.id} className="list-row">
+                    <Icon size={16} strokeWidth={1.5} className="muted" style={{ flexShrink: 0 }} />
+                    <span style={{ flex: 1, minWidth: 0 }}>{doc.title}</span>
+                    <span className="secondary" style={{ fontSize: '13px', width: '96px' }}>
+                      {t.label}
+                    </span>
+                    <span className="mono muted num" style={{ fontSize: '12px', width: '80px', textAlign: 'right' }}>
+                      {doc.chunks_count ? `${doc.chunks_count} chunk${doc.chunks_count === 1 ? '' : 's'}` : 'indexed'}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
+                );
+              })}
+            </div>
+          )
         ) : (
-          /* Semantic Vector Search Test Console */
-          <div>
-            <form onSubmit={handleSearch} style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
-              <input
-                id="input-rag-search"
-                type="text"
-                className="input"
-                placeholder="Ask a question or enter a test scenario to inspect retrieved context..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-              <button id="btn-submit-rag-search" type="submit" className="btn btn-primary" disabled={searching || !searchQuery.trim()}>
-                <Search size={16} />
-                <span>{searching ? 'Querying...' : 'Search Vector Store'}</span>
+          <div style={{ padding: '20px' }}>
+            <form onSubmit={handleSearch} style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
+              <div className="input-icon" style={{ flex: 1 }}>
+                <Search size={14} strokeWidth={1.5} />
+                <input
+                  id="input-rag-search"
+                  type="text"
+                  className="input"
+                  placeholder="Negative quantity on orders"
+                  aria-label="Scenario to search for"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+              <button id="btn-submit-rag-search" type="submit" className="btn btn-secondary" disabled={searching || !searchQuery.trim()}>
+                {searching ? 'Searching' : 'Search'}
               </button>
             </form>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {searchResults.map((item, idx) => (
-                <div key={idx} className="glass-card" style={{ padding: '16px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                    <span style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--accent-cyan)' }}>
-                      Retrieved Chunk #{idx + 1}
-                    </span>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                      Relevance: {typeof item.relevance_score === 'number' ? item.relevance_score.toFixed(4) : 'N/A'}
-                    </span>
-                  </div>
-                  <p style={{ fontSize: '0.82rem', color: 'var(--text-primary)', whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
-                    {item.chunk_text}
-                  </p>
-                </div>
-              ))}
-              {searchResults.length === 0 && !searching && (
-                <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                  Enter a test scenario query above to test RAG retrieval relevance against this project's documentation.
-                </div>
-              )}
-            </div>
+            {searchResults.length > 0 ? (
+              <ol style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {searchResults.map((item, idx) => (
+                  <li key={idx} style={{ borderLeft: '2px solid var(--border-strong)', paddingLeft: '16px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                      <span className="section-label">Passage {idx + 1}</span>
+                      <span className="mono muted num" style={{ fontSize: '12px' }}>
+                        {typeof item.relevance_score === 'number' ? `score ${item.relevance_score.toFixed(3)}` : ''}
+                      </span>
+                    </div>
+                    <p style={{ fontSize: '13px', whiteSpace: 'pre-wrap', lineHeight: '20px' }}>{item.chunk_text}</p>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <div className="empty" style={{ padding: '24px 0' }}>
+                {searched
+                  ? 'Nothing relevant found'
+                  : 'Describe a test scenario to see which passages the agent would retrieve for it'}
+              </div>
+            )}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };
