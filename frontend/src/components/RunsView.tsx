@@ -215,7 +215,7 @@ export const RunsView: React.FC<RunsViewProps> = ({ project, runs, initialRunId,
                     {runDetail.evaluation?.contract_compliance_rate ?? 100}
                     <small>%</small>
                   </div>
-                  <div className="stat-meta">Tests valid against the spec</div>
+                  <div className="stat-meta">Responses with no contract violation</div>
                 </div>
               </div>
 

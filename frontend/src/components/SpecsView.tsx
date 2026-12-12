@@ -155,6 +155,8 @@ export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints,
                     aria-expanded={isExpanded}
                     onClick={() => setExpandedEndpointId(isExpanded ? null : ep.id)}
                     onKeyDown={(e) => {
+                      // Only the row itself: keys pressed on the nested Run agent button keep their native click.
+                      if (e.target !== e.currentTarget) return;
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
                         setExpandedEndpointId(isExpanded ? null : ep.id);
