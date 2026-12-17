@@ -15,7 +15,7 @@
 
   --text-primary: #ededed;
   --text-secondary: #a1a1a6;
-  --text-muted: #85858b;
+  --text-muted: #939399;
   --text-inverse: #141415;
 
   --accent: #6e9cf7;
@@ -39,7 +39,80 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --fast: 150ms;
 
+  /* Surface states and depth */
+  --hover: rgba(255, 255, 255, 0.025);
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --primary-bg: #ededed;
+  --primary-hover: #ffffff;
+  --primary-fg: #141415;
+  --secondary-hover: #2b2b2e;
+  --backdrop: rgba(8, 8, 9, 0.72);
+  --shadow-pop: 0 24px 48px rgba(0, 0, 0, 0.45);
+  --negative-soft: rgba(229, 72, 77, 0.12);
+  --negative-line: rgba(229, 72, 77, 0.38);
+  --positive-line: rgba(76, 195, 138, 0.38);
+
+  /* Failure types without a meaning-carrying hue stay neutral */
+  --tax-neutral-1: #6b6b70;
+  --tax-neutral-2: #55555a;
+  --tax-neutral-3: #45454a;
+
+  /* Code */
+  --code-key: #ededed;
+  --code-string: #9cc39e;
+  --code-number: #d6a44e;
+  --code-literal: #8db2fa;
+
   color-scheme: dark;
+}
+
+/* Light theme: same ramp, inverted. Set on <html> by /theme.js before first paint. */
+:root[data-theme='light'] {
+  --bg-sidebar: #f3f3f4;
+  --bg-base: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-raised: #efeff1;
+  --bg-code: #f6f6f7;
+
+  --border: rgba(23, 23, 23, 0.09);
+  --border-strong: rgba(23, 23, 23, 0.16);
+
+  --text-primary: #171717;
+  --text-secondary: #4f4f55;
+  --text-muted: #63636a;
+  --text-inverse: #fafafa;
+
+  --accent: #2f5bd3;
+  --accent-ink: #2a52c0;
+  --accent-soft: rgba(47, 91, 211, 0.1);
+
+  --positive: #16a34a;
+  --negative: #dc2626;
+  --negative-ink: #c11d1d;
+  --caution: #b7791f;
+
+  --hover: rgba(23, 23, 23, 0.03);
+  --highlight: inset 0 0 0 1px rgba(23, 23, 23, 0.06);
+  --primary-bg: #171717;
+  --primary-hover: #2a2a2c;
+  --primary-fg: #fafafa;
+  --secondary-hover: #e6e6e9;
+  --backdrop: rgba(250, 250, 250, 0.7);
+  --shadow-pop: 0 16px 40px rgba(23, 23, 23, 0.14), 0 1px 2px rgba(23, 23, 23, 0.06);
+  --negative-soft: rgba(220, 38, 38, 0.08);
+  --negative-line: rgba(220, 38, 38, 0.32);
+  --positive-line: rgba(22, 163, 74, 0.32);
+
+  --tax-neutral-1: #9a9aa0;
+  --tax-neutral-2: #b4b4b9;
+  --tax-neutral-3: #cacacf;
+
+  --code-key: #171717;
+  --code-string: #2f6f3a;
+  --code-number: #8a5a10;
+  --code-literal: #2a52c0;
+
+  color-scheme: light;
 }
 
 * {
@@ -217,7 +290,7 @@ code,
 .nav-item.active {
   background: var(--bg-raised);
   color: var(--text-primary);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: var(--highlight);
 }
 
 .nav-item.active svg {
@@ -370,19 +443,6 @@ code,
   .app-container {
     flex-direction: column;
   }
-  .sidebar {
-    width: 100%;
-    height: auto;
-    position: static;
-  }
-  .nav {
-    flex-direction: row;
-    overflow-x: auto;
-    flex: none;
-  }
-  .nav-item {
-    white-space: nowrap;
-  }
   .main-content {
     padding: 24px 16px;
   }
@@ -460,12 +520,11 @@ code,
 }
 
 .btn-primary {
-  background: var(--text-primary);
-  color: var(--text-inverse);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  background: var(--primary-bg);
+  color: var(--primary-fg);
 }
 .btn-primary:hover:not(:disabled) {
-  background: #ffffff;
+  background: var(--primary-hover);
 }
 
 .btn-secondary {
@@ -474,7 +533,7 @@ code,
   color: var(--text-primary);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: #2b2b2e;
+  background: var(--secondary-hover);
   border-color: var(--border-strong);
 }
 
@@ -489,11 +548,11 @@ code,
 
 .btn-danger {
   background: transparent;
-  border-color: rgba(229, 72, 77, 0.4);
+  border-color: var(--negative-line);
   color: var(--negative-ink);
 }
 .btn-danger:hover:not(:disabled) {
-  background: rgba(229, 72, 77, 0.1);
+  background: var(--negative-soft);
 }
 
 .btn-sm {
@@ -528,7 +587,7 @@ code,
   font-size: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: rgba(141, 178, 250, 0.4);
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 }
 .link-button:hover {
   text-decoration-color: currentColor;
@@ -642,7 +701,7 @@ code,
 .seg button.active {
   background: var(--bg-raised);
   color: var(--text-primary);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: var(--highlight);
 }
 
 .seg .count {
@@ -681,7 +740,7 @@ code,
 
 .chip.on {
   background: var(--accent-soft);
-  border-color: rgba(110, 156, 247, 0.45);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--text-primary);
 }
 
@@ -716,7 +775,7 @@ code,
 }
 
 .notice-error {
-  border-color: rgba(229, 72, 77, 0.35);
+  border-color: var(--negative-line);
   color: var(--text-primary);
 }
 .notice-error svg {
@@ -724,7 +783,7 @@ code,
 }
 
 .notice-success {
-  border-color: rgba(76, 195, 138, 0.35);
+  border-color: var(--positive-line);
   color: var(--text-primary);
 }
 .notice-success svg {
@@ -832,7 +891,7 @@ code,
 }
 
 .list-row.clickable:hover {
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--hover);
 }
 
 .table-wrap {
@@ -866,7 +925,7 @@ code,
 }
 
 .table tbody tr:hover {
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--hover);
 }
 
 .table tbody tr:last-child td {
@@ -1041,7 +1100,7 @@ code,
 }
 
 .step.done .step-mark {
-  border-color: rgba(76, 195, 138, 0.5);
+  border-color: var(--positive-line);
   color: var(--positive);
 }
 
@@ -1059,7 +1118,7 @@ code,
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(8, 8, 9, 0.72);
+  background: var(--backdrop);
 }
 
 .modal {
@@ -1071,7 +1130,7 @@ code,
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   padding: 24px;
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-pop);
   animation: rise 220ms var(--ease) both;
 }
 

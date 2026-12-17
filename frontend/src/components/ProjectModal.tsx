@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
 import { api } from '../services/api';
+import { Dialog } from './Overlay';
 import { Project } from '../types/api';
 
 interface ProjectModalProps {
@@ -15,6 +16,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({ isOpen, onClose, onP
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const titleId = useId();
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -36,10 +38,9 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({ isOpen, onClose, onP
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="project-modal-title" onClick={(e) => e.stopPropagation()}>
+    <Dialog labelledBy={titleId} onClose={onClose} className="modal">
         <div className="modal-head">
-          <h2 id="project-modal-title">New project</h2>
+          <h2 id={titleId}>New project</h2>
           <button id="btn-close-project-modal" onClick={onClose} className="btn btn-ghost btn-icon" aria-label="Close">
             <X size={18} strokeWidth={1.5} />
           </button>
@@ -90,7 +91,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({ isOpen, onClose, onP
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Dialog>
   );
 };

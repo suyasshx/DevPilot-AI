@@ -1,246 +1,103 @@
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { Loader2 } from 'lucide-react';
-import { Sidebar } from './components/Sidebar';
-import { OverviewView } from './components/OverviewView';
-import { SpecsView } from './components/SpecsView';
-import { KnowledgeView } from './components/KnowledgeView';
-import { WorkflowLaunchView } from './components/WorkflowLaunchView';
-import { RunsView } from './components/RunsView';
-import { ProjectModal } from './components/ProjectModal';
-import { AuthView } from './components/AuthView';
-import { AccountModal } from './components/AccountModal';
-import { DemoBanner } from './components/DemoBanner';
-import { api, auth, AuthUser, getMeta, PublicMeta, UNAUTHORIZED_EVENT } from './services/api';
-import { Project, ApiSpecification, ApiEndpoint, KnowledgeDocument, TestRun } from './types/api';
+import { useSession } from './state/session';
+import { useWorkspace, WorkspaceProvider } from './state/workspace';
+import { WorkspaceLayout } from './components/WorkspaceLayout';
+import { AuthView, Mode } from './components/AuthView';
+import { AuthUser } from './services/api';
+import { paths } from './lib/paths';
+
+// Dashboard pages load on demand; the landing page (a new visitor's first screen) ships in the main bundle.
+import LandingPage from './pages/LandingPage';
+const OverviewPage = lazy(() => import('./pages/OverviewPage'));
+const EndpointsPage = lazy(() => import('./pages/EndpointsPage'));
+const KnowledgePage = lazy(() => import('./pages/KnowledgePage'));
+const RunAgentPage = lazy(() => import('./pages/RunAgentPage'));
+const RunsPage = lazy(() => import('./pages/RunsPage'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
+
+const FullScreenLoader: React.FC<{ label?: string }> = ({ label = 'Loading' }) => (
+  <div className="center-screen secondary" role="status">
+    <Loader2 size={16} strokeWidth={1.5} className="spin" />
+    <span>{label}</span>
+  </div>
+);
+
+type ReturnState = { from?: string } | null;
+
+/** Workspace pages need a session; without one, sign in and come back here. */
+const RequireSession: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useSession();
+  const location = useLocation();
+  if (user === undefined) return <FullScreenLoader />;
+  if (user === null) return <Navigate to={paths.signIn()} replace state={{ from: location.pathname + location.search }} />;
+  return <>{children}</>;
+};
+
+const FirstProject: React.FC = () => {
+  const { projectsReady, projects } = useWorkspace();
+  if (!projectsReady) return <FullScreenLoader label="Loading your workspace" />;
+  return <Navigate to={paths.overview(projects[0].slug)} replace />;
+};
+
+const Home: React.FC = () => {
+  const { user } = useSession();
+  if (user === undefined) return <FullScreenLoader />;
+  if (user === null) return <LandingPage />;
+  return (
+    <WorkspaceProvider>
+      <FirstProject />
+    </WorkspaceProvider>
+  );
+};
+
+const AuthRoute: React.FC<{ mode: Mode }> = ({ mode }) => {
+  const { user, meta, signIn } = useSession();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const from = (location.state as ReturnState)?.from;
+  // Signed-in visitors skip the forms (email links still work while signed in).
+  if (user && (mode === 'login' || mode === 'register' || mode === 'forgot')) return <Navigate to={from || paths.home()} replace />;
+  const onAuthenticated = (u: AuthUser) => {
+    signIn(u);
+    navigate(from || paths.home(), { replace: true });
+  };
+  return <AuthView key={mode} mode={mode} meta={meta} onAuthenticated={onAuthenticated} />;
+};
 
 export function App() {
-  // undefined = still checking the stored session, null = signed out
-  const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
-  const [meta, setMeta] = useState<PublicMeta | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [currentTab, setCurrentTab] = useState<string>('overview');
-  const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
-  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
-
-  // Project Artifacts State
-  const [specs, setSpecs] = useState<ApiSpecification[]>([]);
-  const [endpoints, setEndpoints] = useState<ApiEndpoint[]>([]);
-  const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
-  const [runs, setRuns] = useState<TestRun[]>([]);
-
-  // Cross-Tab Selections
-  const [workflowEndpoint, setWorkflowEndpoint] = useState<ApiEndpoint | null>(null);
-  const [targetRunId, setTargetRunId] = useState<string | null>(null);
-
-  const resetWorkspace = () => {
-    setProjects([]);
-    setSelectedProject(null);
-    setSpecs([]);
-    setEndpoints([]);
-    setDocuments([]);
-    setRuns([]);
-    setWorkflowEndpoint(null);
-    setTargetRunId(null);
-    setCurrentTab('overview');
-  };
-
-  // Restore an existing session, and drop back to the sign-in screen whenever the API says 401.
-  useEffect(() => {
-    getMeta().then(setMeta);
-    // Password-reset / email-confirmation links always open the sign-in screen.
-    const isAccountLink = ['/reset-password', '/verify-email'].includes(window.location.pathname);
-    if (isAccountLink) {
-      setUser(null);
-    } else {
-      auth.me().then(setUser).catch(() => setUser(null));
-    }
-    const onUnauthorized = () => {
-      resetWorkspace();
-      setUser(null);
-    };
-    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-  }, []);
-
-  const handleLogout = () => {
-    auth.logout();
-    resetWorkspace();
-    setUser(null);
-  };
-
-  // Load projects once signed in
-  useEffect(() => {
-    if (user) loadProjects();
-  }, [user]);
-
-  const loadProjects = async () => {
-    try {
-      const projs = await api.getProjects();
-      setProjects(projs);
-      if (projs.length > 0 && !selectedProject) {
-        setSelectedProject(projs[0]);
-      } else if (projs.length === 0) {
-        // Auto-initialize a default project so the user has an immediate workspace
-        const initial = await api.createProject('My API project', 'Upload an OpenAPI contract to start testing.');
-        setProjects([initial]);
-        setSelectedProject(initial);
-      }
-    } catch (err) {
-      console.error('Failed to load projects:', err);
-    }
-  };
-
-  // Reload artifacts when the selected project or the page changes, so new runs,
-  // specs and documents show up wherever you navigate.
-  useEffect(() => {
-    if (!selectedProject) return;
-    refreshProjectData(selectedProject.id);
-  }, [selectedProject, currentTab]);
-
-  const refreshProjectData = async (projectId: string) => {
-    try {
-      const [specList, epList, docList, runList] = await Promise.all([
-        api.getSpecs(projectId).catch(() => []),
-        api.getEndpoints(projectId).catch(() => []),
-        api.getDocuments(projectId).catch(() => []),
-        api.getRuns(projectId).catch(() => ({ total: 0, items: [] })),
-      ]);
-
-      setSpecs(specList);
-      setEndpoints(epList);
-      setDocuments(docList);
-      setRuns(runList.items || []);
-    } catch (err) {
-      console.error('Failed to refresh project data:', err);
-    }
-  };
-
-  const handleEndpointSelectForTest = (ep: ApiEndpoint) => {
-    setWorkflowEndpoint(ep);
-    setCurrentTab('workflow');
-  };
-
-  const handleRunFinished = (runId: string) => {
-    if (selectedProject) {
-      refreshProjectData(selectedProject.id);
-    }
-    setTargetRunId(runId);
-    setCurrentTab('runs');
-  };
-
-  if (user === null) {
-    return <AuthView onAuthenticated={setUser} meta={meta} />;
-  }
-
-  if (!selectedProject) {
-    return (
-      <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', color: 'var(--text-secondary)' }}>
-        <Loader2 size={16} strokeWidth={1.5} className="spin" />
-        <span>Loading your workspace</span>
-      </div>
-    );
-  }
-
   return (
-    <div className="app-container" id="app-root">
-      {/* Sidebar Navigation */}
-      <Sidebar
-        currentTab={currentTab}
-        setCurrentTab={setCurrentTab}
-        projects={projects}
-        selectedProject={selectedProject}
-        onSelectProject={(p) => {
-          setSelectedProject(p);
-          setWorkflowEndpoint(null);
-          setTargetRunId(null);
-        }}
-        onOpenNewProjectModal={() => setIsNewProjectModalOpen(true)}
-        username={user?.username}
-        onLogout={handleLogout}
-        onOpenAccount={() => setIsAccountModalOpen(true)}
-      />
-
-      {/* Main Content Area */}
-      <main className="main-content" id="main-content-viewport">
-        <div className="main-inner">
-        {user?.is_demo && <DemoBanner onNavigate={setCurrentTab} />}
-        <div key={currentTab}>
-        {currentTab === 'overview' && (
-          <OverviewView
-            project={selectedProject}
-            specs={specs}
-            endpoints={endpoints}
-            documents={documents}
-            runs={runs}
-            onNavigate={setCurrentTab}
-          />
-        )}
-
-        {currentTab === 'specs' && (
-          <SpecsView
-            project={selectedProject}
-            specs={specs}
-            endpoints={endpoints}
-            onSpecUploaded={() => refreshProjectData(selectedProject.id)}
-            onSelectEndpointForTest={handleEndpointSelectForTest}
-          />
-        )}
-
-        {currentTab === 'knowledge' && (
-          <KnowledgeView
-            project={selectedProject}
-            documents={documents}
-            onDocumentAdded={() => refreshProjectData(selectedProject.id)}
-          />
-        )}
-
-        {currentTab === 'workflow' && (
-          <WorkflowLaunchView
-            project={selectedProject}
-            endpoints={endpoints}
-            selectedEndpoint={workflowEndpoint}
-            onSelectEndpoint={setWorkflowEndpoint}
-            onRunFinished={handleRunFinished}
-            defaultTargetBaseUrl={meta?.demo_mode ? meta.demo_target_base_url : null}
-          />
-        )}
-
-        {currentTab === 'runs' && (
-          <RunsView
-            project={selectedProject}
-            runs={runs}
-            initialRunId={targetRunId}
-            onRefreshRuns={() => refreshProjectData(selectedProject.id)}
-          />
-        )}
-        </div>
-        </div>
-      </main>
-
-      {user && (
-        <AccountModal
-          isOpen={isAccountModalOpen}
-          user={user}
-          onClose={() => setIsAccountModalOpen(false)}
-          onSignedOutEverywhere={() => {
-            setIsAccountModalOpen(false);
-            resetWorkspace();
-            setUser(null);
-          }}
-        />
-      )}
-
-      {/* New Project Modal */}
-      <ProjectModal
-        isOpen={isNewProjectModalOpen}
-        onClose={() => setIsNewProjectModalOpen(false)}
-        onProjectCreated={(newProj) => {
-          setProjects((prev) => [...prev, newProj]);
-          setSelectedProject(newProj);
-        }}
-      />
-    </div>
+    <Suspense fallback={<FullScreenLoader />}>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/signin" element={<AuthRoute mode="login" />} />
+        <Route path="/register" element={<AuthRoute mode="register" />} />
+        <Route path="/forgot-password" element={<AuthRoute mode="forgot" />} />
+        <Route path="/reset-password" element={<AuthRoute mode="reset" />} />
+        <Route path="/verify-email" element={<AuthRoute mode="verify" />} />
+        <Route
+          path="/p/:slug"
+          element={
+            <RequireSession>
+              <WorkspaceProvider>
+                <WorkspaceLayout />
+              </WorkspaceProvider>
+            </RequireSession>
+          }
+        >
+          <Route index element={<Navigate to="overview" replace />} />
+          <Route path="overview" element={<OverviewPage />} />
+          <Route path="endpoints" element={<EndpointsPage />} />
+          <Route path="knowledge" element={<KnowledgePage />} />
+          <Route path="run" element={<RunAgentPage />} />
+          <Route path="runs" element={<RunsPage />} />
+          <Route path="runs/:runId" element={<RunsPage />} />
+          <Route path="runs/:runId/:testCode" element={<RunsPage />} />
+        </Route>
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
   );
 }
 
