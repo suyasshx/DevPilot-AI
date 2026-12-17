@@ -48,7 +48,7 @@ The live demo is the real agent running on Render's free tier. If nobody has use
 | Runs and failure types | Command palette |
 | ![Runs page: pass rate, one cell per test, failures by type, and expected and actual status codes](docs/images/execution-runs.png) | ![Command palette searching for orders](docs/images/command-palette.png) |
 | Light theme | Shareable HTML report |
-| ![Overview in the light theme](docs/images/overview-light.png) | ![Standalone HTML test report](docs/images/html-report.png) |
+| ![Overview in the light theme](docs/images/overview-light.png) | ![Standalone HTML test report: pass rate, failures by type, and the three caught bugs with expected and actual status codes](docs/images/html-report.png) |
 
 ## Architecture
 
