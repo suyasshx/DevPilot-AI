@@ -15,9 +15,9 @@ DevPilot AI reads an API's OpenAPI contract, writes tests from that contract and
 
 The demo opens a private, temporary workspace with a sample e-commerce API that has 4 planted bugs. The agent finds all of them:
 
-![DevPilot AI running locally: starting the demo, inspecting a caught bug (expected 422, got 201), running the agent on POST /orders, and searching the knowledge base](docs/images/demo.gif)
+![DevPilot AI: opening the demo, jumping to POST /orders with the command palette, running the agent live, and inspecting a caught bug (expected 401, got 201)](docs/images/demo.gif)
 
-[Watch the 30-second walkthrough in full quality (MP4)](docs/videos/devpilot-walkthrough.mp4)
+[Watch the walkthrough in full quality (MP4)](docs/videos/devpilot-walkthrough.mp4)
 
 | Planted bug | What the agent reports |
 |---|---|
@@ -35,16 +35,20 @@ The live demo is the real agent running on Render's free tier. If nobody has use
 - An agentic test pipeline built as a LangGraph state machine. It reads the endpoint contract, retrieves relevant QA rules and past bug reports (RAG), writes declarative test cases, validates them against the contract with a self-repair loop, runs them and classifies the results.
 - Test generation grounded in the OpenAPI schemas: valid requests from the spec's examples and limits, missing required fields, values just outside documented limits, unknown resource IDs and missing credentials. Every expected status code comes from the contract. With a Groq API key the generation step uses an LLM (Llama 3.3 70B); without one, a deterministic offline generator writes the tests.
 - A 5-way failure taxonomy. Each failure is a contract violation, an execution error (server crash), an invalid test, a generation error or an infrastructure failure, so real API bugs stand out from the noise.
-- A full product around it: FastAPI backend, React and TypeScript dashboard, live log streaming over Server-Sent Events, and self-contained HTML reports.
+- A full product around it: FastAPI backend, a React and TypeScript dashboard (see [Frontend](#frontend)), live log streaming over Server-Sent Events, and self-contained HTML reports.
 - Security work: user accounts with bcrypt and JWT, per-user data isolation, email password reset, Redis-backed rate limiting, security headers and CSP, SSRF protection for test targets, and sanitized logs.
 - Deployment: the live demo runs as one Python process on Render's free tier, described in a single `render.yaml`. CI records a real session and publishes it to GitHub Pages as a static replay on every push. For real use it supports PostgreSQL with Alembic migrations, health checks and structured logs.
-- Tests: 177 automated tests across the backend and the sample API. CI runs them on SQLite and PostgreSQL, fails if a database model change has no migration, and audits dependencies for known vulnerabilities.
+- Tests: 207 automated tests: 133 for the backend, 45 for the sample API and 29 for the dashboard. CI runs the backend suite on SQLite and PostgreSQL, fails if a database model change has no migration, lints the frontend, and audits dependencies for known vulnerabilities.
 
-| Inspecting a caught bug | Running the agent |
+| Landing page | Overview |
 |---|---|
-| ![Evidence for a failed test: expected 422, got 201, with the request sent and the response received](docs/images/bug-evidence.png) | ![The Run agent page: endpoint picker, pipeline steps, agent log and run result](docs/images/qa-agent.png) |
-| Runs and failure types | Shareable HTML report |
-| ![The Runs page: pass rate, one cell per test, and failures by type](docs/images/execution-runs.png) | ![Standalone HTML test report](docs/images/html-report.png) |
+| ![Landing page with a recorded run of the agent on POST /orders](docs/images/landing.png) | ![Overview with pass rate by run and recent runs](docs/images/overview.png) |
+| Inspecting a caught bug | Running the agent |
+| ![Test inspector: expected 422, got 201, with the request sent, the response received and Copy as cURL](docs/images/bug-evidence.png) | ![Run agent page: pipeline steps ticked off, agent log and run result](docs/images/qa-agent.png) |
+| Runs and failure types | Command palette |
+| ![Runs page: pass rate, one cell per test, failures by type, and expected and actual status codes](docs/images/execution-runs.png) | ![Command palette searching for orders](docs/images/command-palette.png) |
+| Light theme | Shareable HTML report |
+| ![Overview in the light theme](docs/images/overview-light.png) | ![Standalone HTML test report](docs/images/html-report.png) |
 
 ## Architecture
 
@@ -112,7 +116,19 @@ Calling every non-2xx response a "failure" hides what went wrong, so DevPilot AI
 
 Each run produces a single-file HTML report that works offline, with summary figures, the taxonomy breakdown, request and response evidence, and the full audit log. Reports open through short-lived links scoped to one report and are served in a sandbox.
 
-The React and TypeScript dashboard has a project switcher, an endpoint explorer, knowledge search, a live run log and one-click reruns. Every failed test shows the status code the contract expected next to the one the API returned.
+The React and TypeScript dashboard has a project switcher, an endpoint explorer, knowledge search, a live run log and one-click reruns. Every failed test shows the status code the contract expected next to the one the API returned. The next section covers how it is built.
+
+## Frontend
+
+The dashboard is React 19, TypeScript, React Router and Vite, with no UI kit: the components and the design tokens behind them are written for this app.
+
+- Every screen has a URL. A run is `/p/<project>/runs/<run>`, one test inside it is `/p/<project>/runs/<run>/<test>`, and the active filter and search sit in the query string, so a failing test can be sent as a link. Back and forward work everywhere, and on GitHub Pages a `404.html` fallback keeps deep links working.
+- The keyboard reaches everything. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd> opens a command palette (an ARIA combobox) over pages, endpoints and runs; <kbd>G</kbd> then a letter switches pages; <kbd>J</kbd> and <kbd>K</kbd> step through tests; <kbd>?</kbd> lists every shortcut.
+- The test inspector explains a failure in one sentence built from the recorded evidence, shows the request and response as line-numbered JSON with the fields that broke the schema marked, and copies the request as a cURL command.
+- Accessibility: axe-core reports no violations on any screen or dialog in either theme. Dialogs trap focus and hand it back when they close (also when a test was opened from a link), there is a skip link, and animations respect reduced-motion settings.
+- Light and dark themes follow the system setting and remember a manual choice. The theme is applied before the first paint by a small external script, so the page never flashes and the CSP can keep `script-src 'self'`.
+- Performance: the landing page scores 100 for performance, accessibility, best practices and SEO in Lighthouse on both mobile and desktop (measured locally on the production build). Dashboard pages are split into their own chunks, and IBM Plex is bundled with the app instead of loaded from a font CDN.
+- Tests: Vitest and Testing Library cover evidence parsing, the cURL builder, keyboard shortcuts, palette search, theming, dialog focus handling, the main components and route guards. ESLint and the tests run in CI.
 
 ## The sample target API
 
@@ -207,6 +223,13 @@ npm install
 npm run dev
 ```
 
+To check the frontend the way CI does:
+
+```bash
+cd frontend
+npm run lint && npm test && npm run build
+```
+
 Open `http://localhost:3000`, create an account and sign in.
 
 ## Security
@@ -238,11 +261,14 @@ Open `http://localhost:3000`, create an account and sign in.
 │   │   ├── templates/         # Offline standalone HTML report Jinja2 template
 │   │   └── validation/        # Deterministic contract validator & signature deduplicator
 │   ├── alembic/               # Database migrations
-│   └── tests/                 # Unit & integration tests (132 tests)
-├── frontend/                  # React 19 + TypeScript + Vite dashboard
+│   └── tests/                 # Unit & integration tests (133 tests)
+├── frontend/                  # React 19 + TypeScript + React Router + Vite dashboard
 │   ├── src/
-│   │   ├── components/        # Overview, Endpoints, Knowledge, Run agent and Runs pages
-│   │   ├── services/          # Typed API client
+│   │   ├── pages/             # Landing, Overview, Endpoints, Knowledge, Run agent, Runs
+│   │   ├── components/        # Command palette, test inspector, JSON viewer, chart, dialogs
+│   │   ├── lib/               # Routes, keyboard shortcuts, theming, toasts, cURL and evidence parsing
+│   │   ├── state/             # Session and workspace data
+│   │   ├── services/          # Typed API client and the replay data source
 │   │   └── types/             # TypeScript contract definitions
 ├── sample-api/                # Target e-commerce API with toggleable defect injection hooks
 │   └── tests/                 # Target API tests (45 tests)

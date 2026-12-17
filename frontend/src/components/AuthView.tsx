@@ -1,27 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, ListChecks, Loader2, Play } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { AlertCircle, CheckCircle2, Loader2, Play } from 'lucide-react';
+import { Brand } from './Brand';
+import { paths } from '../lib/paths';
 import { auth, AuthUser, PublicMeta } from '../services/api';
 import { LIVE_DEMO_URL } from '../services/replay';
+
+export type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify';
 
 interface AuthViewProps {
   onAuthenticated: (user: AuthUser) => void;
   meta?: PublicMeta | null;
+  /** Which form to show; each has its own URL. */
+  mode: Mode;
 }
 
-type Mode = 'login' | 'register' | 'forgot' | 'reset' | 'verify';
+const MODE_PATHS: Record<Mode, string> = {
+  login: paths.signIn(),
+  register: paths.register(),
+  forgot: paths.forgot(),
+  reset: '/reset-password',
+  verify: '/verify-email',
+};
 
 const PASSWORD_HINT = 'At least 10 characters, using 3 of: lowercase, uppercase, digits, symbols';
-
-/** Reads ?token= from /reset-password or /verify-email links, then removes it from the address bar. */
-function readLinkFromUrl(): { mode: Mode; token: string | null } {
-  const path = window.location.pathname;
-  const token = new URLSearchParams(window.location.search).get('token');
-  let mode: Mode = 'login';
-  if (path === '/reset-password' && token) mode = 'reset';
-  if (path === '/verify-email' && token) mode = 'verify';
-  if (mode !== 'login') window.history.replaceState(null, '', '/');
-  return { mode, token };
-}
 
 const TITLES: Record<Mode, string> = {
   login: 'Sign in',
@@ -31,16 +33,23 @@ const TITLES: Record<Mode, string> = {
   verify: 'Confirming your email',
 };
 
-export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => {
-  const initial = useRef(readLinkFromUrl()).current;
-  const [mode, setMode] = useState<Mode>(initial.mode);
-  const [linkToken] = useState<string | null>(initial.token);
+export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta, mode }) => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  // Links in emails carry ?token=; keep it in memory, then drop it from the address bar.
+  const [linkToken] = useState<string | null>(() => params.get('token'));
+  useEffect(() => {
+    if (params.has('token')) navigate(location.pathname, { replace: true, state: location.state });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => (location.state as { error?: string } | null)?.error ?? null);
+  // A message carried over from the previous form, e.g. "Check your email" after registering.
+  const [notice, setNotice] = useState<string | null>(() => (location.state as { notice?: string } | null)?.notice ?? null);
   const [needsVerification, setNeedsVerification] = useState(false);
   const [startingDemo, setStartingDemo] = useState(false);
 
@@ -59,27 +68,16 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
     }
   };
 
-  const switchMode = (next: Mode) => {
-    setMode(next);
-    setError(null);
-    setNotice(null);
-    setPassword('');
-    setNeedsVerification(false);
-  };
+  const switchMode = (next: Mode, carry?: { notice?: string; error?: string }) =>
+    navigate(MODE_PATHS[next], { replace: mode === 'verify', state: carry });
 
   // Email confirmation links confirm automatically.
   useEffect(() => {
     if (mode !== 'verify' || !linkToken) return;
     auth
       .confirmEmail(linkToken)
-      .then((msg) => {
-        setMode('login');
-        setNotice(msg);
-      })
-      .catch((err: Error) => {
-        setMode('login');
-        setError(err.message);
-      });
+      .then((msg) => switchMode('login', { notice: msg }))
+      .catch((err: Error) => switchMode('login', { error: err.message }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -106,15 +104,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
         if ('user' in result) {
           onAuthenticated(result.user);
         } else {
-          switchMode('login');
-          setNotice(result.pendingMessage);
+          switchMode('login', { notice: result.pendingMessage });
         }
       } else if (mode === 'forgot') {
         setNotice(await auth.requestPasswordReset(email.trim()));
       } else if (mode === 'reset' && linkToken) {
         const msg = await auth.confirmPasswordReset(linkToken, password);
-        switchMode('login');
-        setNotice(msg);
+        switchMode('login', { notice: msg });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
@@ -148,10 +144,9 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, meta }) => 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px' }}>
       <div style={{ width: '100%', maxWidth: '400px' }}>
-        <div className="brand" style={{ marginBottom: '24px' }}>
-          <ListChecks size={18} strokeWidth={2} />
-          <span>DevPilot AI</span>
-        </div>
+        <Link to={paths.home()} className="brand-link" style={{ marginBottom: '24px' }} aria-label="DevPilot AI home">
+          <Brand />
+        </Link>
 
         <div className="card" style={{ padding: '24px' }}>
           <h1 style={{ fontSize: '22px', lineHeight: '28px', fontWeight: 500 }}>

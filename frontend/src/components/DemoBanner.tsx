@@ -1,25 +1,36 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { Info, X } from 'lucide-react';
 import { LIVE_DEMO_URL, REPLAY, replayRecordedAt } from '../services/replay';
+import { paths } from '../lib/paths';
 
-interface DemoBannerProps {
-  onNavigate: (tab: string) => void;
-}
+const DISMISS_KEY = 'devpilot.demoBannerDismissed';
 
-/** Short guide shown to visitors of the public demo. */
-export const DemoBanner: React.FC<DemoBannerProps> = ({ onNavigate }) => {
-  const [hidden, setHidden] = useState(false);
+const wasDismissed = () => {
+  try {
+    return sessionStorage.getItem(DISMISS_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+/** Short guide shown to visitors of the public demo. Stays dismissed for the visit. */
+export const DemoBanner: React.FC<{ slug: string }> = ({ slug }) => {
+  const [hidden, setHidden] = useState(wasDismissed);
   const [recordedAt, setRecordedAt] = useState<string | null>(null);
   useEffect(() => {
     if (REPLAY) replayRecordedAt().then(setRecordedAt);
   }, []);
   if (hidden) return null;
 
-  const go = (tab: string, label: string) => (
-    <button type="button" className="link-button" onClick={() => onNavigate(tab)}>
-      {label}
-    </button>
-  );
+  const dismiss = () => {
+    setHidden(true);
+    try {
+      sessionStorage.setItem(DISMISS_KEY, '1');
+    } catch {
+      /* fine: it just reappears next visit */
+    }
+  };
 
   return (
     <div id="demo-banner" role="note" className="notice" style={{ marginBottom: '24px' }}>
@@ -29,9 +40,10 @@ export const DemoBanner: React.FC<DemoBannerProps> = ({ onNavigate }) => {
           {REPLAY ? 'Recorded demo' : 'Live demo'}: the sample e-commerce API has 4 planted bugs
         </div>
         <div style={{ marginTop: '4px' }}>
-          Start with {go('runs', 'Runs')} to see what the agent found. In {go('workflow', 'Run agent')}, pick{' '}
-          <code>POST /orders</code> to {REPLAY ? 'replay' : 'start'} a run. {go('knowledge', 'Knowledge')} holds the
-          test rules and past bug reports the agent retrieves before writing tests.
+          Start with <Link to={paths.runs(slug)}>Runs</Link> to see what the agent found. In{' '}
+          <Link to={paths.runAgent(slug)}>Run agent</Link>, pick <code>POST /orders</code> to {REPLAY ? 'replay' : 'start'} a run.{' '}
+          <Link to={paths.knowledge(slug)}>Knowledge</Link> holds the test rules and past bug reports the agent retrieves before
+          writing tests.
         </div>
         <div className="muted" style={{ marginTop: '4px', fontSize: '12px' }}>
           {REPLAY ? (
@@ -48,9 +60,10 @@ export const DemoBanner: React.FC<DemoBannerProps> = ({ onNavigate }) => {
           ) : (
             'This workspace is private to you and is deleted after 24 hours.'
           )}
+          {' '}Press <kbd>?</kbd> for keyboard shortcuts.
         </div>
       </div>
-      <button type="button" aria-label="Dismiss" onClick={() => setHidden(true)} className="btn btn-ghost btn-icon btn-sm">
+      <button type="button" aria-label="Dismiss" onClick={dismiss} className="btn btn-ghost btn-icon btn-sm">
         <X size={16} strokeWidth={1.5} />
       </button>
     </div>

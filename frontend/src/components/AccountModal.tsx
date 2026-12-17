@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { auth, AuthUser } from '../services/api';
+import { Dialog } from './Overlay';
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClos
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const titleId = useId();
   if (!isOpen) return null;
 
   const close = () => {
@@ -57,10 +59,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClos
   };
 
   return (
-    <div className="modal-backdrop" onClick={close}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title" onClick={(e) => e.stopPropagation()}>
+    <Dialog labelledBy={titleId} onClose={close} className="modal">
         <div className="modal-head" style={{ marginBottom: '8px' }}>
-          <h2 id="account-modal-title">Account</h2>
+          <h2 id={titleId}>Account</h2>
           <button id="btn-close-account-modal" onClick={close} aria-label="Close" className="btn btn-ghost btn-icon">
             <X size={18} strokeWidth={1.5} />
           </button>
@@ -118,7 +119,6 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, user, onClos
             </div>
           </>
         )}
-      </div>
-    </div>
+    </Dialog>
   );
 };

@@ -1,5 +1,8 @@
 import React from 'react';
 import { TestResult, TestRun } from '../types/api';
+import { expectedStatus } from '../lib/evidence';
+
+export { expectedStatus };
 
 /** Human labels for the failure taxonomy. */
 export const TAXONOMY_LABELS: Record<string, string> = {
@@ -16,9 +19,9 @@ export const TAXONOMY_COLORS: Record<string, string> = {
   none: 'var(--positive)',
   contract_violation: 'var(--negative)',
   execution_error: 'var(--caution)',
-  invalid_test: '#6b6b70',
-  generation_error: '#55555a',
-  infrastructure_failure: '#45454a',
+  invalid_test: 'var(--tax-neutral-1)',
+  generation_error: 'var(--tax-neutral-2)',
+  infrastructure_failure: 'var(--tax-neutral-3)',
 };
 
 export type Tone = 'pass' | 'fail' | 'warn' | 'neutral';
@@ -34,15 +37,6 @@ export function resultLabel(r: Pick<TestResult, 'status' | 'failure_category'>):
   if (r.status === 'passed') return 'Passed';
   if (r.status === 'skipped') return 'Skipped';
   return TAXONOMY_LABELS[r.failure_category] || (r.status === 'error' ? 'Error' : 'Failed');
-}
-
-/** The expected status code, read from the executor's check evidence ("... (expected 404)"). */
-export function expectedStatus(r: TestResult): number | null {
-  for (const line of r.assertion_evidence || []) {
-    const m = line.match(/\(expected (\d{3})\)/);
-    if (m) return Number(m[1]);
-  }
-  return null;
 }
 
 /** Signature detail: the status code the contract expects and the one the API returned. */
@@ -91,8 +85,4 @@ export const RunCells: React.FC<{ run: Pick<TestRun, 'passed_tests' | 'failed_te
 
 export function formatMs(ms: number | undefined | null): string {
   return `${(ms ?? 0).toFixed(1)} ms`;
-}
-
-export function shortId(id: string): string {
-  return id.replace(/^run-/, '').slice(0, 8);
 }

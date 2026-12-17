@@ -51,7 +51,7 @@ export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints,
     <div className="page">
       <header className="page-header">
         <div>
-          <h1>Endpoints</h1>
+          <h1 tabIndex={-1}>Endpoints</h1>
           <p className="lead">
             Upload an OpenAPI 3.x or Swagger 2.0 file (<code>.json</code> or <code>.yaml</code>). The agent reads each
             route's parameters, request body and documented responses from it.
@@ -147,47 +147,35 @@ export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints,
               const isExpanded = expandedEndpointId === ep.id;
               return (
                 <div key={ep.id} style={{ borderTop: '1px solid var(--border)' }} className="endpoint">
-                  <div
-                    className="list-row clickable"
-                    style={{ borderTop: 'none' }}
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={isExpanded}
-                    onClick={() => setExpandedEndpointId(isExpanded ? null : ep.id)}
-                    onKeyDown={(e) => {
-                      // Only the row itself: keys pressed on the nested Run agent button keep their native click.
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setExpandedEndpointId(isExpanded ? null : ep.id);
-                      }
-                    }}
-                  >
-                    {isExpanded ? (
-                      <ChevronDown size={16} strokeWidth={1.5} className="muted" style={{ flexShrink: 0 }} />
-                    ) : (
-                      <ChevronRight size={16} strokeWidth={1.5} className="muted" style={{ flexShrink: 0 }} />
-                    )}
-                    <span className="method">{ep.method}</span>
-                    <span className="path">{ep.path}</span>
-                    {ep.auth_required && (
-                      <span title="Requires authentication" style={{ display: 'inline-flex' }}>
-                        <Lock size={14} strokeWidth={1.5} className="muted" />
-                      </span>
-                    )}
-                    <span
-                      className="secondary"
-                      style={{ fontSize: '13px', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-                    >
-                      {ep.summary}
-                    </span>
+                  <div className="list-row endpoint-row">
+                    {/* The row is two sibling controls: expand the contract, or run the agent on it. */}
                     <button
+                      type="button"
+                      className="endpoint-toggle"
+                      aria-expanded={isExpanded}
+                      aria-controls={`contract-${ep.id}`}
+                      onClick={() => setExpandedEndpointId(isExpanded ? null : ep.id)}
+                    >
+                      {isExpanded ? (
+                        <ChevronDown size={16} strokeWidth={1.5} className="muted" style={{ flexShrink: 0 }} />
+                      ) : (
+                        <ChevronRight size={16} strokeWidth={1.5} className="muted" style={{ flexShrink: 0 }} />
+                      )}
+                      <span className="method">{ep.method}</span>
+                      <span className="path">{ep.path}</span>
+                      {ep.auth_required && (
+                        <span title="Requires authentication" style={{ display: 'inline-flex' }}>
+                          <Lock size={14} strokeWidth={1.5} className="muted" aria-label="Requires authentication" />
+                        </span>
+                      )}
+                      <span className="secondary endpoint-summary">{ep.summary}</span>
+                    </button>
+                    <button
+                      type="button"
                       id={`btn-test-endpoint-${ep.id}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectEndpointForTest(ep);
-                      }}
+                      onClick={() => onSelectEndpointForTest(ep)}
                       className="btn btn-ghost btn-sm"
+                      aria-label={`Run agent on ${ep.method} ${ep.path}`}
                     >
                       <Play size={14} strokeWidth={1.5} />
                       Run agent
@@ -196,6 +184,7 @@ export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints,
 
                   {isExpanded && (
                     <div
+                      id={`contract-${ep.id}`}
                       style={{
                         padding: '4px 20px 20px 52px',
                         display: 'grid',

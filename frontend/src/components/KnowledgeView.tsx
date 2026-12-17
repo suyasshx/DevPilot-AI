@@ -91,7 +91,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ project, documents
     <div className="page">
       <header className="page-header">
         <div>
-          <h1>Knowledge</h1>
+          <h1 tabIndex={-1}>Knowledge</h1>
           <p className="lead">
             Test rules, past bug reports and auth rules for {project.name}. Before writing tests for an endpoint, the agent
             retrieves the passages most relevant to it.
