@@ -438,6 +438,7 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
 
     # 4. Boundary: just outside documented limits
     boundaries: List[Tuple[str, Dict[str, Any]]] = []
+    from_guideline = set()  # limits the contract doesn't state itself
     for p in _params(contract, "query"):
         ps = _non_null(p.get("schema", {}))
         if "maximum" in ps:
@@ -465,11 +466,19 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
             except (KeyError, IndexError, TypeError):
                 continue
             boundaries.append((f"'{dotted}' below allowed range ({low}) is rejected", {"body": body}))
+            if "minimum" not in fs:
+                from_guideline.add(boundaries[-1][0])
     for name, override in boundaries[:3]:
-        add("boundary", name,
-            f"Sends a value just outside the documented range; the contract documents {validation_code}.",
-            validation_code, refs=["OpenAPI contract: field limits", "QA guideline: boundary testing rules"],
-            **override)
+        if name in from_guideline:
+            add("boundary", name,
+                "The contract sets no lower limit for this field. The QA guideline says a count can't be negative, "
+                f"and the contract answers invalid requests with {validation_code}.",
+                validation_code, refs=["QA guideline: boundary testing rules"], review=True, **override)
+        else:
+            add("boundary", name,
+                f"Sends a value just outside the documented range; the contract documents {validation_code}.",
+                validation_code, refs=["OpenAPI contract: field limits", "QA guideline: boundary testing rules"],
+                **override)
 
     # 5. Security: no credentials on a protected endpoint
     if auth_required:

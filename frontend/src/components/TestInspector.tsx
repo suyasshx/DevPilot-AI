@@ -35,7 +35,7 @@ export function explain(r: TestResult): string {
   if (expected != null && expected < 300 && (actual === 422 || actual === 400))
     return `The contract says this request is valid. The API refused it with ${actual}.`;
   if (expected != null && expected !== actual)
-    return `The contract expects ${expected} for this request. The API answered ${actual}.`;
+    return `${r.requires_review ? 'The expected answer is' : 'The contract expects'} ${expected}${r.requires_review ? '' : ' for this request'}. The API answered ${actual}.`;
   if (violations(r).length > 0 || (r.status !== 'passed' && r.assertion_evidence.some((l) => /schema check failed/i.test(l))))
     return `The status code was right (${actual}), but the response body breaks the documented schema.`;
   if (r.status === 'passed') return `The API answered ${actual}, as the contract says it should.`;
@@ -161,7 +161,7 @@ export const TestInspector: React.FC<Props> = ({ result: r, position, total, onP
           {(r.description || writtenBy(r.source)) && (
             <p className="secondary test-about">
               {r.description} {writtenBy(r.source) && <span className="muted">{writtenBy(r.source)}.</span>}
-              {r.requires_review && <span className="muted"> The contract doesn&apos;t state this outright, so check it before filing a bug.</span>}
+              {r.requires_review && <span className="muted"> The contract doesn&apos;t state this outright, so a person should confirm it.</span>}
             </p>
           )}
           {r.assertion_evidence?.length ? (
