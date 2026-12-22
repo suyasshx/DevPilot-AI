@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from ..schemas.test_case import GeneratedTestCaseItem
-from ..validation.coverage import contract_from_meta, measure, summarize
+from ..validation.coverage import contract_from_meta, measure, summarize, validation_codes
 from .consistency import ConsistencyCheck, applicable, coverage_rows
 from .executor import TestHarnessExecutor
 from .metrics import classify, status_of
@@ -34,6 +34,23 @@ class EndpointOutcome:
         return {"method": self.meta["method"], "path": self.meta["path"], "rules": rules, **summarize(rules)}
 
 
+def _inconclusive(contract: Dict[str, Any], test: Dict[str, Any], actual: Optional[int]) -> str:
+    """Why a refused request proves nothing, or "".
+
+    A valid request can still be turned down for reasons only the API knows: the password is
+    wrong, the item is out of stock. When the contract documents that answer, the generated data
+    was at fault, not the API. Being told the request is *invalid* (422, or 400 when that is the
+    documented code for it) is different: the contract says it is valid.
+    """
+    if not 200 <= test["expected_status"] < 300 or actual is None or not 400 <= actual < 500:
+        return ""
+    if str(actual) not in contract["declared_responses"] or actual in validation_codes(contract)[:1]:
+        return ""
+    if actual == 401 and contract["auth_required"]:
+        return "the API refused the credential (401)"
+    return f"the API turned down the generated data with {actual}, which the contract documents"
+
+
 async def run_tests(
     executor: TestHarnessExecutor,
     resolver: ResourceResolver,
@@ -42,9 +59,11 @@ async def run_tests(
     log: Callable[[str], None],
     emit: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> EndpointOutcome:
-    """Send `tests` in order, filling in real IDs first. Raises TargetNotAllowed if the endpoint is off limits."""
+    """Send `tests` in order, filling in real IDs first. Tests that can't settle anything
+    are listed as skipped, with the reason. Raises TargetNotAllowed if the endpoint is off limits."""
     executor.check_target(meta["path"])
     outcome = EndpointOutcome(meta)
+    contract = contract_from_meta(meta)
     second_look = applicable(resolver, meta)
     looked: List[Optional[bool]] = []
 
@@ -67,6 +86,11 @@ async def run_tests(
             responses=meta.get("responses_schema"),
             has_body=bool(meta.get("request_body_schema")),
         )
+        why = _inconclusive(contract, prepared, result.actual_status)
+        if why:
+            outcome.skipped.append({"test_id_code": test["test_id_code"], "name": test["name"], "reason": why})
+            log(f"[EXECUTION] Inconclusive {test['test_id_code']}: {why}.")
+            continue
         if check:
             looked.append(await check.after(result))
         outcome.sent.append(prepared)

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...db.session import get_db, get_session_factory
 from ...models.execution import ExecutionLog
+from ...schemas.errors import errors
 from ...schemas.execution import (
     PaginatedTestRunsResponse,
     TestRunDetailResponse,
@@ -37,6 +38,7 @@ router = APIRouter(
     prefix="/projects/{project_id}/runs",
     tags=["Test Execution & Telemetry"],
     dependencies=[Depends(get_project_or_404)],
+    responses=errors(404),
 )
 
 
@@ -91,6 +93,7 @@ async def list_test_runs(
     response_model=RunStartedResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Start a run over some endpoints or the whole API",
+    responses=errors(400, 429),
 )
 async def start_run(
     project_id: str,
@@ -128,6 +131,7 @@ async def _require_capacity(db: AsyncSession, project_id: str) -> None:
     response_model=RunStartedResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Stop a run in progress",
+    responses=errors(409),
 )
 async def cancel_run(project_id: str, run_id: str, db: AsyncSession = Depends(get_db)) -> RunStartedResponse:
     """Stop a queued or running run. Results that were already stored are kept."""
@@ -213,6 +217,7 @@ async def get_test_result(
     response_model=TestRunDetailResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Execute regression rerun for a test run",
+    responses=errors(400),
 )
 async def rerun_test_run(
     project_id: str,
@@ -259,6 +264,7 @@ async def _with_demo_token(db: AsyncSession, project_id: str, run_id: str, reque
     response_model=RunStartedResponse,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Rerun a test run in the background",
+    responses=errors(400, 429),
 )
 async def start_rerun(
     project_id: str,

@@ -1,0 +1,80 @@
+name: DevPilot AI contract tests
+description: Test a running API against its OpenAPI contract and fail the job when it breaks a rule.
+branding: { icon: check-square, color: blue }
+
+inputs:
+  spec:
+    description: Path or URL of the OpenAPI 3 or Swagger 2 file
+    required: true
+  url:
+    description: Base URL of the running API
+    required: true
+  token:
+    description: Bearer token, API key or user:password. Use a secret.
+  knowledge:
+    description: QA rules (.md) and bug reports (.json), one file or folder per line
+  include:
+    description: Only these endpoints, one pattern per line, for example "POST /orders"
+  exclude:
+    description: Skip these endpoints, one pattern per line
+  read-only:
+    description: Set to true to only send GET, HEAD and OPTIONS requests
+    default: "false"
+  fail-on:
+    description: Failure types that fail the job
+    default: contract_violation,execution_error
+  min-coverage:
+    description: Also fail below this contract coverage, in percent
+    default: "0"
+  report-dir:
+    description: Folder for report.html, junit.xml and results.json
+    default: devpilot-report
+  groq-api-key:
+    description: Optional. With a key, an LLM also writes tests.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      id: python
+      with:
+        python-version: "3.12"
+        update-environment: false
+
+    - name: Install DevPilot AI
+      shell: bash
+      env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
+      run: |
+        "$PYTHON" -m venv "$RUNNER_TEMP/devpilot"
+        "$RUNNER_TEMP/devpilot/bin/pip" install --quiet -r "$GITHUB_ACTION_PATH/backend/requirements.txt"
+
+    - name: Test the API
+      shell: bash
+      # Inputs reach the script as environment variables, never as part of its text.
+      env:
+        SPEC: ${{ inputs.spec }}
+        URL: ${{ inputs.url }}
+        DEVPILOT_TOKEN: ${{ inputs.token }}
+        KNOWLEDGE: ${{ inputs.knowledge }}
+        INCLUDE: ${{ inputs.include }}
+        EXCLUDE: ${{ inputs.exclude }}
+        READ_ONLY: ${{ inputs.read-only }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        MIN_COVERAGE: ${{ inputs.min-coverage }}
+        REPORT_DIR: ${{ inputs.report-dir }}
+        GROQ_API_KEY: ${{ inputs.groq-api-key }}
+      run: |
+        args=(--spec "$SPEC" --url "$URL" --fail-on "$FAIL_ON" --min-coverage "$MIN_COVERAGE")
+        args+=(--html "$REPORT_DIR/report.html" --junit "$REPORT_DIR/junit.xml" --json "$REPORT_DIR/results.json")
+        [ "$READ_ONLY" = "true" ] && args+=(--read-only)
+        add() {
+          local flag=$1 line values=()
+          while IFS= read -r line; do [ -n "${line// }" ] && values+=("$line"); done <<< "$2"
+          [ ${#values[@]} -gt 0 ] && args+=("$flag" "${values[@]}")
+          return 0
+        }
+        add --knowledge "$KNOWLEDGE"
+        add --include "$INCLUDE"
+        add --exclude "$EXCLUDE"
+        "$RUNNER_TEMP/devpilot/bin/python" "$GITHUB_ACTION_PATH/scripts/devpilot.py" "${args[@]}"

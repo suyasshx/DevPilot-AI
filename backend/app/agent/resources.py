@@ -84,7 +84,7 @@ class ResourceResolver:
         case = {**case, "path_params": params}
         if contract["method"] in ("POST", "PUT", "PATCH") and case.get("request_body"):
             body, reason = await self._fill_references(
-                case["request_body"], body_schema_of(contract["request_body_schema"]), "body", broken, 0)
+                case["request_body"], body_schema_of(contract["request_body_schema"]), "body", broken, 0, params)
             if reason and needs_access:
                 return case, reason
             case["request_body"] = body
@@ -142,7 +142,7 @@ class ResourceResolver:
         body_schema = body_schema_of(meta.get("request_body_schema"))
         body = sample_value(body_schema, unique=UNIQUE) if body_schema else None
         if body is not None:
-            body, reason = await self._fill_references(body, body_schema, "body", set(), depth + 1)
+            body, reason = await self._fill_references(body, body_schema, "body", set(), depth + 1, outer)
             if reason:
                 return None
             body = render(body, uuid.uuid4().hex[:8])
@@ -174,8 +174,10 @@ class ResourceResolver:
 
     # -- references inside bodies ---------------------------------------------------
 
-    async def _fill_references(self, value: Any, schema: Any, at: str, broken: set, depth: int) -> Tuple[Any, str]:
+    async def _fill_references(self, value: Any, schema: Any, at: str, broken: set, depth: int,
+                               outer: Optional[Dict[str, Any]] = None) -> Tuple[Any, str]:
         """Replace made-up IDs of other resources ("guest_id") with real ones, where there's a way to get one."""
+        outer = outer or {}
         if not isinstance(schema, dict) or depth > _MAX_DEPTH + 2:
             return value, ""
         if isinstance(value, dict):
@@ -188,33 +190,35 @@ class ResourceResolver:
                 match = re.fullmatch(r"(.+?)(?:_id|Id)", key)
                 known = any(k in sub for k in ("example", "examples", "default", "enum"))
                 if match and not known and not isinstance(item, (dict, list)) and path not in broken:
-                    collection = self._collection_of(match.group(1))
+                    collection = self._collection_of(match.group(1), outer)
                     if collection:
-                        found, reason = await self._resource(collection, key, sub, {}, depth=depth + 1)
+                        found, reason = await self._resource(collection, key, sub, outer, depth=depth + 1)
                         if found is None:
                             return value, reason
                         out[key] = found
                 else:
-                    out[key], reason = await self._fill_references(item, sub, path, broken, depth + 1)
+                    out[key], reason = await self._fill_references(item, sub, path, broken, depth + 1, outer)
                     if reason:
                         return value, reason
             return out, ""
         if isinstance(value, list) and isinstance(schema.get("items"), dict):
             items = []
             for i, item in enumerate(value):
-                filled, reason = await self._fill_references(item, schema["items"], f"{at}[{i}]", broken, depth + 1)
+                filled, reason = await self._fill_references(item, schema["items"], f"{at}[{i}]", broken, depth + 1, outer)
                 if reason:
                     return value, reason
                 items.append(filled)
             return items, ""
         return value, ""
 
-    def _collection_of(self, noun: str) -> Optional[str]:
+    def _collection_of(self, noun: str, outer: Dict[str, Any]) -> Optional[str]:
+        """The path that lists or creates `noun`, if the IDs in it are ones we already have."""
         noun = re.sub(r"(?<!^)(?=[A-Z])", "_", noun).lower()
         for (method, _), meta in self.by_route.items():
-            if method in ("POST", "GET") and "{" not in meta["path"]:
-                if _singular(meta["path"].rstrip("/").rsplit("/", 1)[-1]) == noun:
-                    return meta["path"].rstrip("/")
+            path = meta["path"].rstrip("/")
+            if method in ("POST", "GET") and set(re.findall(r"\{([^}]+)\}", path)) <= set(outer):
+                if _singular(path.rsplit("/", 1)[-1]) == noun:
+                    return path
         return None
 
 

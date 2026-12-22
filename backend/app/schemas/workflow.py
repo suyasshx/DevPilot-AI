@@ -4,22 +4,24 @@ DevPilot AI - Workflow Execution Pydantic Schemas.
 
 from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field, field_validator
+from .test_case import TestCategory
 from .validators import reject_control_chars, validate_target_url
-
-TEST_CATEGORIES = {"positive", "negative", "boundary", "security", "regression"}
 
 
 class WorkflowOptions(BaseModel):
     """How to test, whatever is being tested."""
     __test__ = False
 
-    target_base_url: str = Field(default="http://localhost:8000", max_length=2048, description="Live or test server base URL")
+    target_base_url: str = Field(
+        default="http://localhost:8000", max_length=2048, description="Live or test server base URL",
+        json_schema_extra={"format": "uri"},
+    )
     testing_objective: str = Field(
         default="Perform full autonomous QA validation, boundary check, and defect evaluation.",
         max_length=2000,
         description="Natural language instruction guiding test generation",
     )
-    categories: List[str] = Field(
+    categories: List[TestCategory] = Field(
         default=["positive", "negative", "boundary", "security", "regression"],
         min_length=1,
         max_length=5,
@@ -47,10 +49,7 @@ class WorkflowOptions(BaseModel):
 
     @field_validator("categories")
     @classmethod
-    def _check_categories(cls, v: List[str]) -> List[str]:
-        unknown = set(v) - TEST_CATEGORIES
-        if unknown:
-            raise ValueError(f"Unknown categories: {sorted(unknown)}")
+    def _unique_categories(cls, v: List[str]) -> List[str]:
         return list(dict.fromkeys(v))
 
 

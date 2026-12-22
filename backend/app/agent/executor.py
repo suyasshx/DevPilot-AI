@@ -5,6 +5,7 @@ back (credentials masked), and checks the status code and response body against 
 """
 
 import base64
+import re
 import time
 import urllib.parse
 import uuid
@@ -17,7 +18,7 @@ from ..core.config import settings
 from ..core.placeholders import INVALID_CREDENTIAL, TOKEN, render
 from ..core.urls import has_dot_segments, is_under, relative_to_target
 from ..schemas.test_case import GeneratedTestCaseItem
-from ..validation.schema_check import schema_violations
+from ..validation.schema_check import Violation, find_violations, schema_violations
 
 __all__ = ["ExecutionResultItem", "TargetNotAllowed", "TestHarnessExecutor", "apply_credentials", "schema_violations"]
 
@@ -33,6 +34,14 @@ def _is_sensitive_header(name: str) -> bool:
     """True for headers that may carry credentials and must never be persisted in clear text."""
     lowered = name.lower()
     return any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS)
+
+
+def _describe(violations: List[Violation], limit: int = 5) -> List[str]:
+    """Readable problems, with the same one in every item of a list reported once."""
+    groups: Dict[Tuple[str, str, str], List[Violation]] = {}
+    for v in violations:
+        groups.setdefault((re.sub(r"\[\d+\]", "[]", v.path), v.keyword, v.field), []).append(v)
+    return [str(g[0]) + (f" (and {len(g) - 1} more like it)" if len(g) > 1 else "") for g in list(groups.values())[:limit]]
 
 
 def _scheme(security: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
@@ -293,7 +302,7 @@ class TestHarnessExecutor:
             documented = responses.get(str(actual))
             schema = documented.get("schema") if isinstance(documented, dict) and actual < 500 else None
         if status_ok and isinstance(schema, dict) and schema and resp.status_code != 204:
-            mismatches = schema_violations(body, schema)
+            mismatches = _describe(find_violations(body, schema, limit=50))
             result.schema_ok = not mismatches
             if mismatches:
                 evidence.append("Response schema check FAILED: " + "; ".join(mismatches))

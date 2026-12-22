@@ -111,6 +111,7 @@ class TestRunRerunRequest(BaseModel):
         default=None,
         max_length=2048,
         description="Optional target base URL override for the rerun session.",
+        json_schema_extra={"format": "uri"},
     )
     auth_token_override: Optional[str] = Field(
         default=None,

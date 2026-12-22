@@ -87,3 +87,7 @@ backups/
 
 # Replay demo data (generated in CI by scripts/capture_replay.py)
 frontend/public/replay/
+
+# Contract test reports
+devpilot-report/
+/reports/

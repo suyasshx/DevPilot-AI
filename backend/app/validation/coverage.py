@@ -521,7 +521,7 @@ class GapFiller:
             return [f"{first} {i}" for i in range(count)]
         return [first] if count == 1 else None
 
-    def _at_bound(self, schema: Dict[str, Any], keyword: str) -> Any:
+    def _at_bound(self, schema: Dict[str, Any], keyword: str, path: str) -> Any:
         bound = schema[keyword]
         if keyword in ("minimum", "maximum"):
             return int(bound) if _kind(schema) == "integer" else bound
@@ -529,6 +529,8 @@ class GapFiller:
             return self._items(schema, int(bound)) if bound <= MAX_LONG_ARRAY else None
         if bound > MAX_LONG_STRING:
             return None
+        if "password" in path.lower():
+            return ("Aa1!" + "x" * int(bound))[:int(bound)]  # strength rules are rarely in the contract
         return "x" * int(bound)
 
     # -- body editing -----------------------------------------------------------
@@ -637,13 +639,11 @@ class GapFiller:
     def limit_cases(self, wanted: List[Rule]) -> List[Dict[str, Any]]:
         """Requests that sit exactly on the documented limits, which the API has to accept.
 
-        All lower bounds go into one request and all upper bounds into another; a business rule
-        that legitimately refuses the combination is accepted when the contract documents its code.
+        All lower bounds go into one request and all upper bounds into another.
         """
         if not self.valid or self.success is None:
             return []
         out = []
-        business = [c for c in status_codes(self.contract) if 400 <= c < 500 and c not in (self.codes[:1] or [422]) and c not in (401, 403)]
         for side, word in (("min", "smallest"), ("max", "largest")):
             # Different unique values, so the second request isn't refused as a duplicate of the first.
             body = json.loads(json.dumps(self.body).replace(UNIQUE_3, UNIQUE_3 if side == "min" else UNIQUE_4))
@@ -653,7 +653,7 @@ class GapFiller:
                 if not keyword.startswith(side):
                     continue
                 schema = self._schema_at(path)
-                value = self._at_bound(schema, keyword)
+                value = self._at_bound(schema, keyword, path)
                 if value is None or find_violations(value, schema, path, 1):
                     continue
                 if path.startswith("query."):
@@ -667,7 +667,7 @@ class GapFiller:
                 out.append(self.case(
                     f"The {word} documented values are accepted",
                     f"Sets every limited field to the {word} value the contract allows. All of them have to work.",
-                    "boundary", self.success, body=body, query=query, accept=business))
+                    "boundary", self.success, body=body, query=query))
         return out
 
     def _status_case(self, rule: Rule, cases: List[Dict[str, Any]]) -> Tuple[Optional[Dict[str, Any]], str]:

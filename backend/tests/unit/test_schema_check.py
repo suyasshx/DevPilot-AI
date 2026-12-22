@@ -63,3 +63,11 @@ def test_patterns_that_cannot_be_sampled() -> None:
     assert pattern_sample(r"^(?=.*\d)(?=.*[a-z]).{8,}$") is None  # look-ahead
     assert pattern_sample(r"^a{100000}$") is None
     assert pattern_sample("(") is None and pattern_sample(5) is None
+
+
+def test_optional_fields_report_what_is_wrong_with_the_value() -> None:
+    """FastAPI writes Optional[str] as anyOf string/null. The broken rule must still be named."""
+    optional = {"anyOf": [{"type": "string", "maxLength": 3}, {"type": "null"}]}
+    assert find_violations(None, optional) == [] and find_violations("abc", optional) == []
+    assert [v.keyword for v in find_violations("abcd", optional)] == ["maxLength"]
+    assert [v.keyword for v in find_violations(5, optional)] == ["type"]

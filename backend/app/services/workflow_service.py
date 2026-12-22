@@ -37,6 +37,10 @@ class WorkflowExecutionError(Exception):
     """The agent workflow itself failed (details are logged, not returned)."""
 
 
+class TargetRefused(WorkflowExecutionError):
+    """The request itself can't be carried out: the message says why and is safe to show."""
+
+
 class RunLog:
     """Collects a run's log lines with their times, and passes them to whoever is watching."""
 
@@ -262,7 +266,7 @@ async def execute_run(
         raise
     except TargetNotAllowed as exc:
         await stop_run(db, run_id, "failed", log, f"[ERROR] {exc}")
-        raise WorkflowExecutionError(str(exc)) from exc
+        raise TargetRefused(str(exc)) from exc
     except Exception as exc:
         logger.exception("Workflow execution failed for project %s", project_id)
         await stop_run(db, run_id, "failed", log, "[ERROR] The run stopped because of an internal error.")

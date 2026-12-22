@@ -41,6 +41,9 @@ jobs:
         run: |
           pytest backend/tests -v --cov=backend/app --cov-report=term-missing --cov-report=xml
 
+      - name: Benchmark (38 injected bugs, no false alarms allowed)
+        run: python benchmark/run.py --min-found 35
+
   backend-postgres:
     name: Backend on PostgreSQL & Migration Checks
     runs-on: ubuntu-latest
@@ -92,6 +95,90 @@ jobs:
 
       - name: Run Backend Tests on PostgreSQL
         run: pytest backend/tests -q
+
+  contract-tests:
+    name: Contract Tests (this repository's own Action)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Start the APIs to test
+        run: |
+          pip install -r backend/requirements.txt -r sample-api/requirements.txt
+          (cd sample-api && uvicorn app.main:app --port 8001 > "$RUNNER_TEMP/clean.log" 2>&1 &)
+          (cd sample-api && SAMPLE_API_DEFECTS=all uvicorn app.main:app --port 8002 > "$RUNNER_TEMP/buggy.log" 2>&1 &)
+          (cd backend && PORT=8003 DEMO_MODE=true DEMO_MOUNT_SAMPLE_API=true RATE_LIMIT_ENABLED=false \
+            DATABASE_URL="sqlite+aiosqlite:///$RUNNER_TEMP/self.db" \
+            uvicorn app.main:app --port 8003 > "$RUNNER_TEMP/self.log" 2>&1 &)
+          for url in 8001/health 8002/health 8003/healthz; do
+            curl --silent --fail --retry 30 --retry-delay 1 --retry-all-errors --output /dev/null "http://127.0.0.1:$url"
+          done
+
+      - name: Sign in to each API
+        id: tokens
+        run: |
+          login() {
+            curl --silent --fail "http://127.0.0.1:$1/auth/login" --json '{"username":"qa_user","password":"SecretPass123!"}' | jq -r .access_token
+          }
+          echo "clean=$(login 8001)" >> "$GITHUB_OUTPUT"
+          echo "buggy=$(login 8002)" >> "$GITHUB_OUTPUT"
+          echo "self=$(curl --silent --fail -X POST http://127.0.0.1:8003/api/v1/auth/demo | jq -r .access_token)" >> "$GITHUB_OUTPUT"
+
+      - name: An API that follows its contract passes
+        uses: ./
+        with:
+          spec: sample-api/openapi/sample_ecommerce_spec.json
+          url: http://127.0.0.1:8001
+          token: ${{ steps.tokens.outputs.clean }}
+          exclude: "* /admin/*"
+          min-coverage: "85"
+          report-dir: reports/clean
+
+      - name: The same API with 4 bugs fails
+        id: buggy
+        continue-on-error: true
+        uses: ./
+        with:
+          spec: sample-api/openapi/sample_ecommerce_spec.json
+          url: http://127.0.0.1:8002
+          token: ${{ steps.tokens.outputs.buggy }}
+          exclude: "* /admin/*"
+          report-dir: reports/buggy
+
+      - name: Check that it failed
+        if: steps.buggy.outcome != 'failure'
+        run: echo "The action did not notice the planted bugs." && exit 1
+
+      - name: DevPilot AI's own API follows its contract
+        uses: ./
+        with:
+          spec: http://127.0.0.1:8003/openapi.json
+          url: http://127.0.0.1:8003
+          token: ${{ steps.tokens.outputs.self }}
+          # These three sign the test account out or replace it.
+          exclude: |
+            * */auth/logout-all
+            * */auth/change-password
+            * */auth/demo
+          min-coverage: "65"
+          report-dir: reports/self
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contract-test-reports
+          path: reports
 
   frontend-build:
     name: Frontend Verification & Build

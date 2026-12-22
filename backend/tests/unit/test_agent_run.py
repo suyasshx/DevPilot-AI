@@ -129,6 +129,25 @@ async def test_body_references_are_filled_in(hotel) -> None:
     assert reason == "" and body["guest_id"] in hotel.api.guests
 
 
+async def test_documented_refusals_are_inconclusive_but_invalid_is_a_bug(hotel) -> None:
+    """404 for a made-up guest says nothing about the API. 422 for a valid request does."""
+    unknown = {**hotel.meta("POST", "/bookings")}
+    body = {"guest_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "room_id": "R101", "check_in": "2030-05-01", "nights": 1, "guests": 1}
+    reply = _reply({"test_id_code": "TC-UNKNOWN", "category": "positive", "request_body": body, "expected_status": 201})
+    state = await _run(hotel, "POST", "/bookings", provider=MockLLMProvider(custom_responses=[reply]), endpoint_meta=unknown)
+    assert "404, which the contract documents" in state["metrics"]["skipped_tests"][0]["reason"]
+    assert state["metrics"]["pass_rate"] == 100.0
+
+    hotel.api.reset("guests_max_off_by_one")
+    state = await _run(hotel, "POST", "/bookings")
+    assert [r["test_name"] for r in state["execution_results"] if not r["is_passed"]] == ["The largest documented values are accepted"]
+
+
+async def test_a_refused_credential_is_reported_as_that(hotel) -> None:
+    state = await _run(hotel, "GET", "/guests/{guest_id}", path_params={"guest_id": hotel.api.GUEST_ID}, auth_token_override="expired")
+    assert {s["reason"] for s in state["metrics"]["skipped_tests"]} == {"the API refused the credential (401)"}
+
+
 # --- Second look -------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("bug, method, path, words", [

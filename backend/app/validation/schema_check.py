@@ -183,6 +183,13 @@ def find_violations(value: Any, schema: Any, where: str = "body", limit: int = 5
             return
         for part in s["allOf"] if isinstance(s.get("allOf"), list) else []:
             walk(v, part, at)
+        for key in ("anyOf", "oneOf"):
+            # "This or null", the usual way to write an optional field: say what is wrong with "this".
+            options = s.get(key)
+            if isinstance(options, list) and {"type": "null"} in options and len(options) == 2:
+                if v is not None:
+                    walk(v, next(o for o in options if o != {"type": "null"}), at)
+                s = {k: x for k, x in s.items() if k != key}
         if isinstance(s.get("anyOf"), list):
             options = [o for o in s["anyOf"] if isinstance(o, dict)]
             if options and all(find_violations(v, o, at, 1) for o in options):

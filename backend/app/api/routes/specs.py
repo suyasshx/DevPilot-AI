@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Query, 
 from sqlalchemy.ext.asyncio import AsyncSession
 from ...db.session import get_db
 from ...services.spec_service import spec_service
+from ...schemas.errors import errors
 from ...schemas.spec import (
     ApiSpecificationResponse,
     ApiEndpointResponse,
@@ -20,11 +21,12 @@ from ...core.config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["API Specifications"])
+router = APIRouter(prefix="/projects/{project_id}", tags=["API Specifications"], responses=errors(404))
 
 
 @router.post(
     "/specs/upload",
+    responses=errors(400, 413),
     response_model=SpecUploadResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload and ingest OpenAPI specification (JSON or YAML)",
