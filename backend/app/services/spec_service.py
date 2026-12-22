@@ -3,6 +3,7 @@ DevPilot AI - Specification and Endpoint Management Service.
 Handles project management, specification upload, checksum deduplication, and endpoint queries.
 """
 
+import asyncio
 import re
 from typing import List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -69,7 +70,8 @@ class SpecService:
         Parse raw OpenAPI content, check for deduplication, and store specification + endpoints.
         """
         # 1. Parse and validate specification
-        parsed: ParsedSpecification = self.parser.parse(raw_content)
+        # In a thread: large contracts take seconds, and other requests shouldn't wait for them.
+        parsed: ParsedSpecification = await asyncio.to_thread(self.parser.parse, raw_content)
 
         # 2. Check if identical checksum already exists for this project
         result = await db.execute(
@@ -112,6 +114,7 @@ class SpecService:
                 request_body_schema=ep.request_body_schema,
                 responses_schema=ep.responses_schema,
                 auth_required=ep.auth_required,
+                security=ep.security,
                 tags=ep.tags,
             )
             db.add(ep_model)

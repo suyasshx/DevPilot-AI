@@ -2,18 +2,17 @@
 DevPilot AI - Workflow Execution Pydantic Schemas.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field, field_validator
 from .validators import reject_control_chars, validate_target_url
 
 TEST_CATEGORIES = {"positive", "negative", "boundary", "security", "regression"}
 
 
-class WorkflowExecutionRequest(BaseModel):
-    """Payload to trigger autonomous LangGraph QA workflow for an endpoint."""
+class WorkflowOptions(BaseModel):
+    """How to test, whatever is being tested."""
     __test__ = False
 
-    endpoint_id: str = Field(..., max_length=36, description="Target endpoint database UUID")
     target_base_url: str = Field(default="http://localhost:8000", max_length=2048, description="Live or test server base URL")
     testing_objective: str = Field(
         default="Perform full autonomous QA validation, boundary check, and defect evaluation.",
@@ -26,8 +25,15 @@ class WorkflowExecutionRequest(BaseModel):
         max_length=5,
         description="Test categories to generate and execute",
     )
-    auth_token_override: Optional[str] = Field(default=None, max_length=4096)
+    auth_token_override: Optional[str] = Field(
+        default=None, max_length=4096,
+        description="Credential for the target: a bearer token, an API key or user:password. "
+                    "It is sent wherever the contract's security scheme says.",
+    )
     max_repair_attempts: int = Field(default=2, ge=0, le=5)
+    read_only: bool = Field(default=False, description="Only test endpoints that can't change data (GET, HEAD, OPTIONS)")
+    path_params: Dict[str, Union[int, str]] = Field(
+        default_factory=dict, max_length=50, description='IDs to use in paths, e.g. {"user_id": 7}')
 
     @field_validator("target_base_url")
     @classmethod
@@ -46,6 +52,28 @@ class WorkflowExecutionRequest(BaseModel):
         if unknown:
             raise ValueError(f"Unknown categories: {sorted(unknown)}")
         return list(dict.fromkeys(v))
+
+
+class WorkflowExecutionRequest(WorkflowOptions):
+    """Payload to trigger autonomous LangGraph QA workflow for an endpoint."""
+
+    endpoint_id: str = Field(..., max_length=36, description="Target endpoint database UUID")
+
+
+class RunStartRequest(WorkflowOptions):
+    """Start a run in the background: some endpoints, or the whole API."""
+
+    endpoint_ids: Optional[List[str]] = Field(
+        default=None, min_length=1, max_length=500, description="Endpoints to test. Leave out to test all of them.")
+
+
+class RunStartedResponse(BaseModel):
+    """A run that was accepted. Follow it at /runs/{id}/stream."""
+
+    id: str
+    run_uuid: str
+    status: str
+    endpoints: int
 
 
 class WorkflowExecutionResponse(BaseModel):

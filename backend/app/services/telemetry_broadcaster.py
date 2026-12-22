@@ -1,62 +1,53 @@
 """
-DevPilot AI - Real-Time Telemetry and Server-Sent Events (SSE) Broadcaster.
-Enables live streaming of test execution logs, stage transitions, and telemetry metrics.
+DevPilot AI - Live run events over Server-Sent Events (SSE).
+
+Events are kept in this process's memory. A viewer that connects late gets everything so far and
+then follows along. Finished runs are replayed from the database, so the history is dropped
+shortly after a run ends.
 """
 
 import asyncio
 import json
 import logging
-from typing import Dict, List, Optional, Set, AsyncGenerator, Any
-from datetime import datetime
+from typing import Any, AsyncGenerator, Dict, List, Optional, Set
 
 logger = logging.getLogger(__name__)
 
+TERMINAL_EVENTS = ("completed", "failed", "cancelled", "done")
+# Long enough for a viewer that saw "running" in the database just before the run ended.
+KEEP_FINISHED_SECONDS = 60
+
 
 class TelemetryBroadcaster:
-    """
-    In-memory async Pub/Sub hub managing live SSE streams per test run.
-    Maintains an event history buffer so reconnecting or late-joining clients
-    receive the full execution transcript.
-    """
+    """In-memory pub/sub hub, one channel per run. Everything runs on one event loop."""
 
-    def __init__(self, max_history: int = 500):
+    def __init__(self, max_history: int = 2000):
         self._subscribers: Dict[str, Set[asyncio.Queue]] = {}
         self._history: Dict[str, List[Dict[str, Any]]] = {}
         self._max_history = max_history
-        self._lock = asyncio.Lock()
 
-    def _format_sse(self, event_type: str, data: Any) -> str:
+    @staticmethod
+    def _format_sse(event_type: str, data: Any) -> str:
         """Formats data into standard Server-Sent Events wire format."""
-        if isinstance(data, (dict, list)):
-            payload = json.dumps(data)
-        else:
-            payload = json.dumps({"message": str(data)})
+        payload = json.dumps(data if isinstance(data, (dict, list)) else {"message": str(data)})
         return f"event: {event_type}\ndata: {payload}\n\n"
 
+    def emit(self, run_id: str, event_type: str, data: Any) -> None:
+        """Send an event to everyone watching the run and remember it for late viewers."""
+        event = {"event_type": event_type, "data": data}
+        history = self._history.setdefault(run_id, [])
+        history.append(event)
+        if len(history) > self._max_history:
+            history.pop(0)
+        for queue in self._subscribers.get(run_id, ()):
+            if queue.full():
+                queue.get_nowait()  # a stalled viewer loses old lines, never the final event
+            queue.put_nowait(event)
+        if event_type in TERMINAL_EVENTS:
+            asyncio.get_running_loop().call_later(KEEP_FINISHED_SECONDS, self.clear_run, run_id)
+
     async def publish(self, run_id: str, event_type: str, data: Any) -> None:
-        """Publishes an event to all active subscribers for the given run_id and appends to buffer."""
-        event_dict = {
-            "event_type": event_type,
-            "data": data,
-            "timestamp": datetime.utcnow().isoformat(),
-        }
-
-        async with self._lock:
-            # Store history
-            if run_id not in self._history:
-                self._history[run_id] = []
-            self._history[run_id].append(event_dict)
-            if len(self._history[run_id]) > self._max_history:
-                self._history[run_id].pop(0)
-
-            # Broadcast to queues
-            queues = list(self._subscribers.get(run_id, set()))
-
-        for q in queues:
-            try:
-                q.put_nowait(event_dict)
-            except asyncio.QueueFull:
-                logger.warning(f"Queue full for subscriber on run {run_id}, dropping event.")
+        self.emit(run_id, event_type, data)
 
     async def subscribe(
         self,
@@ -65,56 +56,44 @@ class TelemetryBroadcaster:
         heartbeat_interval: float = 15.0,
         max_duration_seconds: Optional[float] = None,
     ) -> AsyncGenerator[str, None]:
-        """
-        Subscribes to live SSE events for a specific run.
-        Yields buffered history first, followed by live events until terminal event.
-        """
-        queue: asyncio.Queue = asyncio.Queue(maxsize=200)
-
-        async with self._lock:
-            if run_id not in self._subscribers:
-                self._subscribers[run_id] = set()
-            self._subscribers[run_id].add(queue)
-
-            history_snapshot = list(self._history.get(run_id, [])) if initial_history else []
-
+        """Yield the run's events so far, then live ones until it ends."""
+        queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
+        self._subscribers.setdefault(run_id, set()).add(queue)
+        past = list(self._history.get(run_id, [])) if initial_history else []
         try:
-            # 1. Stream buffered events
-            for hist_event in history_snapshot:
-                yield self._format_sse(hist_event["event_type"], hist_event["data"])
-                if hist_event["event_type"] in ("completed", "failed", "done"):
+            for event in past:
+                yield self._format_sse(event["event_type"], event["data"])
+                if event["event_type"] in TERMINAL_EVENTS:
                     return
 
-            # 2. Stream real-time events (bounded so idle connections can't pile up forever)
+            # Bounded, so idle connections can't pile up forever.
             loop = asyncio.get_running_loop()
             deadline = loop.time() + max_duration_seconds if max_duration_seconds else None
             while True:
                 if deadline is not None and loop.time() >= deadline:
                     yield self._format_sse("timeout", {"message": "Stream time limit reached; reconnect to continue."})
-                    break
+                    return
+                wait_for = heartbeat_interval
+                if deadline is not None:
+                    wait_for = max(0.01, min(heartbeat_interval, deadline - loop.time()))
                 try:
-                    wait_for = heartbeat_interval
-                    if deadline is not None:
-                        wait_for = max(0.01, min(heartbeat_interval, deadline - loop.time()))
                     event = await asyncio.wait_for(queue.get(), timeout=wait_for)
-                    yield self._format_sse(event["event_type"], event["data"])
-
-                    if event["event_type"] in ("completed", "failed", "done"):
-                        break
                 except asyncio.TimeoutError:
-                    # Keep-alive heartbeat ping
                     yield ": ping\n\n"
+                    continue
+                yield self._format_sse(event["event_type"], event["data"])
+                if event["event_type"] in TERMINAL_EVENTS:
+                    return
         finally:
-            async with self._lock:
-                if run_id in self._subscribers:
-                    self._subscribers[run_id].discard(queue)
-                    if not self._subscribers[run_id]:
-                        del self._subscribers[run_id]
+            watching = self._subscribers.get(run_id)
+            if watching is not None:
+                watching.discard(queue)
+                if not watching:
+                    del self._subscribers[run_id]
 
     def clear_run(self, run_id: str) -> None:
-        """Purges cached history for a completed run."""
+        """Forget a finished run's events."""
         self._history.pop(run_id, None)
-        self._subscribers.pop(run_id, None)
 
 
 # Global singleton broadcaster instance

@@ -5,7 +5,7 @@ DevPilot AI - Asynchronous Database Engine and Session Management.
 import asyncio
 import logging
 from typing import AsyncGenerator
-from sqlalchemy import inspect, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.schema import CreateColumn
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -35,6 +35,18 @@ engine = create_async_engine(
     **_engine_kwargs,
 )
 
+def tune_sqlite(connection, _record) -> None:
+    """Let requests read while a background run writes, and wait briefly for a busy database."""
+    cursor = connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA busy_timeout=10000")
+    cursor.close()
+
+
+if settings.DATABASE_URL.lower().startswith("sqlite"):
+    event.listen(engine.sync_engine, "connect", tune_sqlite)
+
+
 async_session_factory = async_sessionmaker(
     bind=engine,
     class_=AsyncSession,
@@ -54,6 +66,11 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
         finally:
             await session.close()
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """Dependency for work that outlives the request, such as background runs."""
+    return async_session_factory
 
 
 def _add_missing_columns(sync_conn) -> None:

@@ -3,7 +3,7 @@ DevPilot AI - Test Case Pydantic Schemas.
 Defines structured data contracts for AI-generated test cases, validation results, and review requests.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Union
 from datetime import datetime
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from .validators import reject_control_chars
@@ -28,7 +28,7 @@ class GeneratedTestCaseItem(BaseModel):
     request_headers: Dict[str, str] = Field(default_factory=dict)
     path_params: Dict[str, Any] = Field(default_factory=dict)
     query_params: Dict[str, Any] = Field(default_factory=dict)
-    request_body: Dict[str, Any] = Field(default_factory=dict)
+    request_body: Union[Dict[str, Any], List[Any]] = Field(default_factory=dict)
     expected_status: int = Field(..., description="Expected HTTP status code grounded in contract")
     expected_response_checks: Dict[str, Any] = Field(
         default_factory=dict,
@@ -87,7 +87,7 @@ class TestCaseResponse(BaseModel):
     request_headers: Dict[str, str] = Field(default_factory=dict)
     path_params: Dict[str, Any] = Field(default_factory=dict)
     query_params: Dict[str, Any] = Field(default_factory=dict)
-    request_body: Dict[str, Any] = Field(default_factory=dict)
+    request_body: Any = Field(default_factory=dict)
     expected_status: int
     expected_response_checks: Dict[str, Any] = Field(default_factory=dict)
     source_references: List[str] = Field(default_factory=list)

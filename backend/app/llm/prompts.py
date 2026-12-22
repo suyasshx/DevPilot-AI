@@ -6,9 +6,9 @@ Includes Senior QA system persona, XML-bounded RAG context formatting, and self-
 import json
 from typing import List, Dict, Any
 
-PROMPT_VERSION = "v1.2.0-contract-grounded"
+PROMPT_VERSION = "v1.3.0-contract-grounded"
 
-SYSTEM_PROMPT = """You are a Lead QA Automation Engineer and API Quality Architect at Electronic Arts (EA).
+SYSTEM_PROMPT = """You are a Lead QA Automation Engineer and API Quality Architect.
 Your mission is to generate robust, contract-grounded, production-grade automated API test cases.
 
 You will receive:
@@ -26,7 +26,8 @@ You will receive:
    - `regression`: Specifically reproduces or guards against bugs documented in <historical_regression_bugs>.
 3. **Traceability:** Populate `source_references` for each test case with the specific guideline title, bug report ID, or contract section that motivated the test.
 4. **Ambiguity Flagging:** If a scenario tests an undocumented edge case where the expected status code is an educated inference rather than an explicit OpenAPI contract response, mark `requires_review: true`.
-5. **Output Format:** You MUST respond with ONLY a valid, parseable JSON object matching this exact schema:
+5. **Placeholders:** Use the literal `Bearer {{TOKEN}}` wherever a valid credential is needed, and an empty `Authorization` value to send none. Put `{{unique}}` inside values that must be new on every run, such as an email or username.
+6. **Output Format:** You MUST respond with ONLY a valid, parseable JSON object matching this exact schema:
 {
   "test_cases": [
     {
@@ -104,26 +105,28 @@ def build_repair_user_prompt(
     validation_errors: List[str],
     endpoint_path: str,
     method: str,
+    original_prompt: str = "",
 ) -> str:
     """
-    Construct a self-repair feedback prompt when the LLM generates
-    malformed JSON or test cases failing contract validation.
+    Ask the model to correct itself: the original request (so it still has the contract),
+    exactly what was wrong, and what it wrote.
     """
     errors_formatted = "\n".join([f"- {err}" for err in validation_errors])
-
-    return f"""The previous response for endpoint {method.upper()} {endpoint_path} failed validation checks:
+    repair = f"""### Self-Repair
+Your previous response for endpoint {method.upper()} {endpoint_path} failed validation checks:
 
 ### Validation Failures:
 {errors_formatted}
 
 ### Previous Output (Excerpt):
 ```
-{raw_response[:1000]}
+{raw_response[:3000]}
 ```
 
 ### Self-Repair Instructions:
 1. Fix all schema and validation errors identified above.
-2. Ensure the response is valid, parseable JSON with the top-level key "test_cases".
+2. Return only corrected versions of the tests listed there, keeping their `test_id_code`. If the output was not valid JSON, return the full set again.
 3. Verify that all required fields (`test_id_code`, `name`, `description`, `category`, `expected_status`) are present and valid.
-4. Return ONLY the raw JSON object without markdown fences or additional text.
+4. Return ONLY a raw JSON object with the top-level key "test_cases", without markdown fences or additional text.
 """
+    return f"{original_prompt}\n\n{repair}" if original_prompt else repair

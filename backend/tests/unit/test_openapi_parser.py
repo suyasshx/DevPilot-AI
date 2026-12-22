@@ -2,6 +2,8 @@
 DevPilot AI - Unit Tests for OpenAPI Parser.
 """
 
+import json
+
 import pytest
 from app.ingestion.openapi_parser import (
     OpenAPIParser,
@@ -148,3 +150,49 @@ def test_checksum_deduplication_consistency(sample_spec_content: str) -> None:
     parsed1 = parser.parse(sample_spec_content)
     parsed2 = parser.parse(sample_spec_content)
     assert parsed1.checksum_sha256 == parsed2.checksum_sha256
+
+
+SWAGGER_2 = """
+swagger: "2.0"
+info: {title: Old, version: "1"}
+basePath: /v1
+securityDefinitions:
+  key: {type: apiKey, in: header, name: X-Key}
+security: [{key: []}]
+parameters:
+  itemId: {name: id, in: path, required: true, type: integer, minimum: 1}
+definitions:
+  Item: {type: object, required: [name], properties: {name: {type: string}, made: {type: string, format: date, example: 2030-01-31}}}
+paths:
+  /items/{id}:
+    parameters: [{$ref: "#/parameters/itemId"}]
+    put:
+      parameters: [{name: body, in: body, required: true, schema: {$ref: "#/definitions/Item"}}]
+      responses: {200: {description: ok, schema: {$ref: "#/definitions/Item"}}}
+  /files:
+    post:
+      consumes: [multipart/form-data]
+      parameters: [{name: file, in: formData, type: file, required: true}]
+      responses: {201: {description: ok}}
+"""
+
+
+def test_swagger_2_is_read_like_openapi_3() -> None:
+    put, upload = OpenAPIParser().parse(SWAGGER_2).endpoints
+    assert (put.path, put.method, put.auth_required) == ("/v1/items/{id}", "PUT", True)
+    assert put.security == [{"type": "apiKey", "in": "header", "name": "X-Key"}]
+    assert put.parameters[0]["schema"] == {"type": "integer", "minimum": 1}
+    assert put.request_body_schema["required"] == ["name"] and put.request_body_schema["_required"] is True
+    assert put.responses_schema["200"]["schema"]["properties"]["made"]["example"] == "2030-01-31"  # not a date object
+    assert upload.request_body_schema == {"_media_type": "multipart/form-data", "_required": True}
+
+
+def test_specs_where_everything_refers_to_everything_are_kept_open_not_refused() -> None:
+    names = [f"S{i}" for i in range(12)]
+    schemas = {n: {"type": "object", "properties": {m: {"$ref": f"#/components/schemas/{m}"} for m in names}} for n in names}
+    doc = {"openapi": "3.0.0", "info": {"title": "Web", "version": "1"}, "components": {"schemas": schemas},
+           "paths": {"/a": {"get": {"responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/S0"}}}}}}}}}
+    endpoint = OpenAPIParser().parse(json.dumps(doc)).endpoints[0]
+    schema = endpoint.responses_schema["200"]["schema"]
+    assert set(schema["properties"]) == set(names)
+    assert len(json.dumps(schema)) < 200_000

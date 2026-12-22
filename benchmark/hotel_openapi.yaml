@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info:
+  title: Hotel Booking API
+  version: 1.0.0
+  description: Benchmark target. Written by hand, separate from the demo's sample API.
+security:
+  - bearerAuth: []
+paths:
+  /rooms:
+    get:
+      summary: Search rooms
+      tags: [Rooms]
+      security: []
+      parameters:
+        - {name: type, in: query, schema: {type: string, enum: [single, double, suite]}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 10}}
+        - {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+      responses:
+        "200":
+          description: Matching rooms
+          content: {application/json: {schema: {$ref: "#/components/schemas/RoomList"}}}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /rooms/{room_id}:
+    get:
+      summary: Get one room
+      tags: [Rooms]
+      security: []
+      parameters:
+        - {name: room_id, in: path, required: true, schema: {type: string, pattern: "^R[0-9]{3}$", example: R101}}
+      responses:
+        "200":
+          description: The room
+          content: {application/json: {schema: {$ref: "#/components/schemas/Room"}}}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /guests:
+    post:
+      summary: Register a guest
+      tags: [Guests]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/GuestCreate"}}}
+      responses:
+        "201":
+          description: Guest registered
+          content: {application/json: {schema: {$ref: "#/components/schemas/Guest"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /guests/{guest_id}:
+    get:
+      summary: Get one guest
+      tags: [Guests]
+      parameters:
+        - {name: guest_id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: The guest
+          content: {application/json: {schema: {$ref: "#/components/schemas/Guest"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /bookings:
+    post:
+      summary: Book a room
+      tags: [Bookings]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/BookingCreate"}}}
+      responses:
+        "201":
+          description: Booking created
+          content: {application/json: {schema: {$ref: "#/components/schemas/Booking"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+  /bookings/{booking_id}:
+    parameters:
+      - {name: booking_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Get one booking
+      tags: [Bookings]
+      responses:
+        "200":
+          description: The booking
+          content: {application/json: {schema: {$ref: "#/components/schemas/Booking"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+    patch:
+      summary: Change a booking
+      tags: [Bookings]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/BookingUpdate"}}}
+      responses:
+        "200":
+          description: Updated booking
+          content: {application/json: {schema: {$ref: "#/components/schemas/Booking"}}}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+    delete:
+      summary: Cancel a booking
+      tags: [Bookings]
+      responses:
+        "204": {description: Booking cancelled}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Invalid"}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  responses:
+    Unauthorized: {description: Missing or invalid token, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    NotFound: {description: No such resource, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    Conflict: {description: Already exists, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+    Invalid: {description: Validation failed, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties: {detail: {type: string}}
+    Room:
+      type: object
+      required: [id, type, price_per_night, capacity]
+      properties:
+        id: {type: string, pattern: "^R[0-9]{3}$"}
+        type: {type: string, enum: [single, double, suite]}
+        price_per_night: {type: number, minimum: 0}
+        capacity: {type: integer, minimum: 1, maximum: 6}
+    RoomList:
+      type: object
+      required: [items, total]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Room"}}
+        total: {type: integer, minimum: 0}
+    GuestCreate:
+      type: object
+      required: [name, email]
+      properties:
+        name: {type: string, minLength: 2, maxLength: 60, example: Asha Rao}
+        email: {type: string, format: email}
+        phone: {type: string, pattern: "^\\+[1-9][0-9]{7,14}$"}
+        loyalty_tier: {type: string, enum: [none, silver, gold], default: none}
+    Guest:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, loyalty_tier, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        email: {type: string, format: email}
+        phone: {type: [string, "null"]}
+        loyalty_tier: {type: string, enum: [none, silver, gold]}
+        created_at: {type: string, format: date-time}
+    BookingCreate:
+      type: object
+      required: [guest_id, room_id, check_in, nights, guests]
+      properties:
+        guest_id: {type: string, format: uuid, example: 7d8f2c1e-4b7a-4c55-9f0e-2a6d1b3c4e5f}
+        room_id: {type: string, pattern: "^R[0-9]{3}$", example: R101}
+        check_in: {type: string, format: date, example: "2030-05-01"}
+        nights: {type: integer, minimum: 1, maximum: 30, example: 2}
+        guests: {type: integer, minimum: 1, maximum: 6, example: 2}
+        extras:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items: {type: string, enum: [breakfast, parking, spa, late_checkout]}
+        notes: {type: string, maxLength: 200}
+    BookingUpdate:
+      type: object
+      properties:
+        nights: {type: integer, minimum: 1, maximum: 30, example: 3}
+        notes: {type: string, maxLength: 200}
+    Booking:
+      type: object
+      required: [id, guest_id, room_id, check_in, nights, guests, extras, status, total_price, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        guest_id: {type: string, format: uuid}
+        room_id: {type: string}
+        check_in: {type: string, format: date}
+        nights: {type: integer, minimum: 1, maximum: 30}
+        guests: {type: integer, minimum: 1, maximum: 6}
+        extras: {type: array, items: {type: string}}
+        notes: {type: [string, "null"]}
+        status: {type: string, enum: [confirmed, cancelled]}
+        total_price: {type: number, minimum: 0}
+        created_at: {type: string, format: date-time}

@@ -123,6 +123,10 @@ class Settings(BaseSettings):
         "testserver",
     ]
 
+    # Background runs in this process: how many execute at once, and how many may wait.
+    MAX_CONCURRENT_RUNS: int = Field(default=3, ge=1, le=50)
+    MAX_QUEUED_RUNS: int = Field(default=20, ge=1, le=1000)
+
     # LLM configuration (Groq)
     GROQ_API_KEY: Optional[str] = None
     GROQ_MODEL: str = "llama-3.3-70b-versatile"

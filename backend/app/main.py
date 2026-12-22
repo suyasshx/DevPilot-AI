@@ -14,8 +14,9 @@ from fastapi.responses import JSONResponse
 from .core.config import settings
 from .core.logging import RequestLoggingMiddleware, configure_logging
 from .core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, rate_limiter
-from .db.session import check_database, engine, init_db
+from .db.session import async_session_factory, check_database, engine, init_db
 from .services.demo_service import demo_cleanup_loop
+from .services.run_manager import close_interrupted_runs, run_manager
 from .api.router import api_router
 from .web import (
     SAMPLE_API_MOUNT_PATH,
@@ -38,6 +39,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if settings.auto_create_tables:
         # Development/test convenience. Production applies Alembic migrations before start.
         await init_db()
+    try:
+        closed = await close_interrupted_runs(async_session_factory)
+        if closed:
+            logger.info("Closed %d runs that a restart interrupted", closed)
+    except Exception:
+        logger.exception("Could not close interrupted runs")  # e.g. migrations not applied yet; /healthz reports it
     await rate_limiter.startup()
     tasks = []
     if _sample_db is not None and sample_api_reset_interval() > 0:
@@ -47,6 +54,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
+        await run_manager.shutdown()
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

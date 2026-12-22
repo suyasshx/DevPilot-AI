@@ -75,6 +75,8 @@ class ApiEndpoint(Base, TimestampMixin):
     request_body_schema: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     responses_schema: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     auth_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Security schemes that open the endpoint, e.g. [{"type": "apiKey", "in": "header", "name": "X-API-Key"}]
+    security: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(JSON, nullable=True)
     tags: Mapped[List[str]] = mapped_column(JSON, default=list)
 
     # Relationships

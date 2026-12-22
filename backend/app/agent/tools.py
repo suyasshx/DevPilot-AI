@@ -3,24 +3,17 @@ DevPilot AI - Structured Tools Layer for Autonomous QA Agents.
 Provides strictly typed tool interfaces callable by LangGraph nodes or LLM function calling.
 """
 
-import uuid
 from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 
 from ..models.spec import ApiEndpoint, ApiSpecification
-from ..models.execution import TestRun, TestResult, ExecutionLog
-from ..models.evaluation import TestEvaluation
-from ..models.test_case import TestCase
 from ..schemas.test_case import GeneratedTestCaseItem
 from ..rag.retriever import rag_retriever
 from ..validation.contract_validator import ContractValidator
-from ..llm.mock_provider import MockLLMProvider
 from ..llm.factory import get_llm_provider
-from ..llm.prompts import SYSTEM_PROMPT, build_generation_user_prompt
+from ..llm.prompts import SYSTEM_PROMPT, build_generation_user_prompt, build_repair_user_prompt
 from .executor import TestHarnessExecutor, ExecutionResultItem
 from .classifier import FailureTaxonomyClassifier, FailureClassification
-from ..db.base import utc_now
 
 
 async def search_qa_knowledge(
@@ -47,18 +40,8 @@ async def search_qa_knowledge(
     }
 
 
-async def get_api_schema(
-    db: AsyncSession,
-    endpoint_id: str,
-) -> Dict[str, Any]:
-    """Retrieve OpenAPI specification contract details for target endpoint."""
-    endpoint = await db.get(ApiEndpoint, endpoint_id)
-    if not endpoint:
-        raise ValueError(f"Endpoint '{endpoint_id}' not found.")
-
-    spec = await db.get(ApiSpecification, endpoint.spec_id)
-    project_id = spec.project_id if spec else ""
-
+def endpoint_meta(endpoint: ApiEndpoint, project_id: str = "") -> Dict[str, Any]:
+    """An endpoint's contract as the plain dict the workflow passes around."""
     return {
         "id": endpoint.id,
         "project_id": project_id,
@@ -70,8 +53,22 @@ async def get_api_schema(
         "request_body_schema": endpoint.request_body_schema or {},
         "responses_schema": endpoint.responses_schema or {},
         "auth_required": endpoint.auth_required,
+        "security": endpoint.security or [],
         "tags": endpoint.tags or [],
     }
+
+
+async def get_api_schema(
+    db: AsyncSession,
+    endpoint_id: str,
+) -> Dict[str, Any]:
+    """Retrieve OpenAPI specification contract details for target endpoint."""
+    endpoint = await db.get(ApiEndpoint, endpoint_id)
+    if not endpoint:
+        raise ValueError(f"Endpoint '{endpoint_id}' not found.")
+
+    spec = await db.get(ApiSpecification, endpoint.spec_id)
+    return endpoint_meta(endpoint, spec.project_id if spec else "")
 
 
 async def generate_test_cases(
@@ -80,8 +77,15 @@ async def generate_test_cases(
     objective: str,
     categories: List[str],
     provider: Optional[Any] = None,
+    repair_errors: Optional[List[str]] = None,
+    previous_output: str = "",
 ) -> Dict[str, Any]:
-    """Synthesize declarative test cases using LLM or contract-grounded mock."""
+    """Write declarative test cases with the LLM, or the offline contract-based generator.
+
+    With `repair_errors`, the provider is shown what was wrong with `previous_output` and asked
+    to correct it. Raises UnusableReply when the answer isn't a list of test cases, and
+    LLMProviderError when the provider can't be reached.
+    """
     # Honour configuration: Groq when GROQ_API_KEY is set, otherwise the offline mock.
     active_provider = provider or get_llm_provider()
 
@@ -97,21 +101,23 @@ async def generate_test_cases(
         testing_objective=objective,
         categories=categories,
     )
+    if repair_errors:
+        user_prompt = build_repair_user_prompt(
+            raw_response=previous_output,
+            validation_errors=repair_errors,
+            endpoint_path=endpoint_meta["path"],
+            method=endpoint_meta["method"],
+            original_prompt=user_prompt,
+        )
 
     response = await active_provider.generate_completion(
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
         response_format_json=True,
     )
-
-    import json
-    parsed = json.loads(response.raw_text)
-    raw_cases = parsed.get("test_cases", [])
-
     return {
-        "raw_test_cases": raw_cases,
+        "raw_text": response.raw_text,
         "model_used": response.model_name,
-        "total_generated": len(raw_cases),
     }
 
 
@@ -153,7 +159,7 @@ def validate_test_cases(
                 })
         except Exception as p_err:
             validation_failures.append({
-                "test_id_code": item.get("test_id_code", "UNKNOWN"),
+                "test_id_code": item.get("test_id_code", "UNKNOWN") if isinstance(item, dict) else "UNKNOWN",
                 "errors": [f"Schema parse error: {str(p_err)}"],
                 "warnings": [],
             })
@@ -175,20 +181,16 @@ async def execute_test_cases(
     auth_token: Optional[str] = None,
 ) -> List[ExecutionResultItem]:
     """Execute test cases via isolated HTTPX test harness."""
-    executor = TestHarnessExecutor(base_url=target_base_url)
-    results: List[ExecutionResultItem] = []
-
-    for tc_dict in valid_test_cases:
-        tc_item = GeneratedTestCaseItem(**tc_dict)
-        res = await executor.execute_test(
-            endpoint_path=endpoint_path,
-            http_method=method,
-            test_case=tc_item,
-            auth_token_override=auth_token,
-        )
-        results.append(res)
-
-    return results
+    async with TestHarnessExecutor(base_url=target_base_url) as executor:
+        return [
+            await executor.execute_test(
+                endpoint_path=endpoint_path,
+                http_method=method,
+                test_case=GeneratedTestCaseItem(**tc),
+                auth_token_override=auth_token,
+            )
+            for tc in valid_test_cases
+        ]
 
 
 def classify_test_failure(

@@ -5,6 +5,7 @@ security headers, CORS, input validation, error handling and parser hardening.
 
 import asyncio
 import json
+import time
 from typing import AsyncGenerator, Dict
 
 import pytest
@@ -21,7 +22,7 @@ from app.core.config import Settings, settings
 from app.core.middleware import rate_limiter
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.session import get_db
-from app.ingestion.openapi_parser import OpenAPIParser, OpenAPIValidationError
+from app.ingestion.openapi_parser import OpenAPIParser
 from app.models import Base, TestCase, TestResult, TestRun, User
 from app.schemas.workflow import WorkflowExecutionRequest
 
@@ -330,17 +331,24 @@ def test_oversized_spec_upload_rejected(client: TestClient, monkeypatch: pytest.
     assert resp.status_code == 413
 
 
-def test_yaml_alias_bomb_rejected_quickly() -> None:
+def test_yaml_alias_bomb_is_never_expanded() -> None:
+    """Nine nested aliases stand for a billion values. Wherever they are used, parsing has to stay
+    quick and the result small (the oversized parts are left out)."""
     lines = ["openapi: 3.0.0", "info: {title: x, version: '1'}", "x-bomb:", "  l0: &l0 [a,a,a,a,a,a,a,a,a,a]"]
     for i in range(1, 9):
         lines.append(f"  l{i}: &l{i} [" + ",".join([f"*l{i - 1}"] * 10) + "]")
     lines += [
         "paths:", "  /x:", "    post:",
+        "      summary: *l8", "      description: *l8", "      tags: [*l8, ok]",
+        "      parameters: [{name: q, in: query, description: *l8, schema: {enum: *l8}}, {name: *l8, in: query}]",
         "      requestBody: {content: {application/json: {schema: {type: object, properties: {p: *l8}}}}}",
-        "      responses: {'200': {description: ok}}",
+        "      responses: {'200': {description: *l8}}",
     ]
-    with pytest.raises(OpenAPIValidationError):
-        OpenAPIParser().parse("\n".join(lines))
+    started = time.perf_counter()
+    endpoint = OpenAPIParser().parse("\n".join(lines)).endpoints[0]
+    assert time.perf_counter() - started < 5
+    assert len(json.dumps(vars(endpoint))) < 1_000_000
+    assert endpoint.tags == ["ok"]
 
 
 # ---------------------------------------------------------------------------
