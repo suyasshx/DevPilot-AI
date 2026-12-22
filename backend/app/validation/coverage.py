@@ -372,7 +372,9 @@ def measure(contract: Dict[str, Any], cases: List[Dict[str, Any]], results: List
             elif rule_id.startswith("response:"):
                 outcome[rule_id] = outcome.get(rule_id, True) and result.get("schema_ok") is not False
             else:
-                outcome[rule_id] = outcome.get(rule_id, True) and passed
+                # A wrong response body doesn't mean this rule is broken: the request was answered as it should be.
+                held = passed or (result.get("schema_ok") is False and result["actual_status"] == case.get("expected_status"))
+                outcome[rule_id] = outcome.get(rule_id, True) and held
     for rule_id in not_returned:
         outcome.setdefault(rule_id, False)  # a test called for this status and the API never gave it
     rows = []
@@ -531,7 +533,7 @@ class GapFiller:
             return None
         if "password" in path.lower():
             return ("Aa1!" + "x" * int(bound))[:int(bound)]  # strength rules are rarely in the contract
-        return "x" * int(bound)
+        return f"{{{{fill:{int(bound)}}}}}"  # new every time, in case the field has to be unique
 
     # -- body editing -----------------------------------------------------------
 
@@ -654,7 +656,7 @@ class GapFiller:
                     continue
                 schema = self._schema_at(path)
                 value = self._at_bound(schema, keyword, path)
-                if value is None or find_violations(value, schema, path, 1):
+                if value is None or find_violations(render(value), schema, path, 1):
                     continue
                 if path.startswith("query."):
                     query[path[6:]] = value

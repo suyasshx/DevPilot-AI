@@ -30,8 +30,6 @@ SEARCH_QUERIES = [
     "product price schema regression",
     "pagination limit boundaries",
 ]
-# Endpoints a visitor can "launch" in the replay (each one is a real recorded run).
-LAUNCHABLE = [("POST", "/orders"), ("GET", "/products"), ("GET", "/users/{user_id}"), ("POST", "/users"), ("POST", "/auth/login")]
 
 
 def _free_port() -> int:
@@ -124,25 +122,37 @@ def capture(base: str, out: Path) -> None:
         report = c.get(f"{base}{link['view_url']}").raise_for_status().text
         (out / "reports" / f"{detail['id']}.html").write_text(report, encoding="utf-8")
 
-    seeded = get(f"/projects/{pid}/runs?limit=100")["items"]
+    # The demo tests the whole API in the background; wait for it, so the recording includes it.
+    for _ in range(120):
+        seeded = get(f"/projects/{pid}/runs?limit=100")["items"]
+        if all(run["status"] == "completed" for run in seeded):
+            break
+        time.sleep(0.5)
+    else:
+        raise SystemExit("the showcase runs did not finish")
     data["runs"] = seeded
     for run in seeded:
         record_run(run["id"])
 
-    by_route = {(e["method"], e["path"]): e for e in data["endpoints"]}
-    for method, path in LAUNCHABLE:
-        endpoint = by_route.get((method, path))
-        if endpoint is None:
-            continue
-        result = c.post(
-            f"{api}/projects/{pid}/workflows/run",
-            headers=headers,
-            json={"endpoint_id": endpoint["id"], "target_base_url": meta["demo_target_base_url"]},
-        ).raise_for_status().json()
-        launched = get(f"/projects/{pid}/runs/{result['run_uuid']}")
-        record_run(launched["id"])
-        data["launches"][endpoint["id"]] = {"response": result, "run": next(
-            r for r in get(f"/projects/{pid}/runs?limit=100")["items"] if r["id"] == launched["id"]
+    # Runs a visitor can "launch" in the replay: every endpoint on its own, and the whole API.
+    # The demo target's admin routes are off limits to the agent.
+    launchable = {e["id"]: [e["id"]] for e in data["endpoints"] if not e["path"].startswith("/admin")}
+    for key, endpoint_ids in {**launchable, "all": None}.items():
+        body = {"target_base_url": meta["demo_target_base_url"], "endpoint_ids": endpoint_ids}
+        started = c.post(f"{api}/projects/{pid}/runs", headers=headers, json=body).raise_for_status().json()
+        events = []
+        with c.stream("GET", f"{api}/projects/{pid}/runs/{started['id']}/stream", headers=headers) as stream:
+            kind = ""
+            for line in stream.iter_lines():
+                if line.startswith("event: "):
+                    kind = line[7:]
+                elif line.startswith("data: "):
+                    events.append([kind, json.loads(line[6:])])
+        if not events or events[-1][0] != "completed":
+            raise SystemExit(f"Recording {key} did not complete: {events[-1:]}")
+        record_run(started["id"])
+        data["launches"][key] = {"events": events, "run": next(
+            r for r in get(f"/projects/{pid}/runs?limit=100")["items"] if r["id"] == started["id"]
         )}
 
     (out / "data.json").write_text(json.dumps(data, indent=1), encoding="utf-8")

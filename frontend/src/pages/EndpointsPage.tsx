@@ -14,6 +14,7 @@ export default function EndpointsPage() {
       specs={specs}
       endpoints={endpoints}
       onSpecUploaded={refresh}
+      onTestAll={() => navigate(paths.runWholeApi(project.slug))}
       onSelectEndpointForTest={(ep) => navigate(paths.runAgent(project.slug, ep.id))}
     />
   );

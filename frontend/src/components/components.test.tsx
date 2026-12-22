@@ -79,3 +79,17 @@ describe('command palette search', () => {
     expect(container.querySelector('mark')).toHaveTextContent('ord');
   });
 });
+
+describe('explain, for answers that need more than "expected X"', () => {
+  it('distinguishes a refused valid request from an allowed alternative', () => {
+    const refused = result({ response_status_code: 422, assertion_evidence: ['Status code check FAILED: Received HTTP 422 (expected 201)'] });
+    expect(explain(refused)).toBe('The contract says this request is valid. The API refused it with 422.');
+    const alternative = result({
+      status: 'passed',
+      failure_category: 'none',
+      response_status_code: 400,
+      assertion_evidence: ['Status code check PASSED: Received HTTP 400 (expected 422); the contract also allows 400 here'],
+    });
+    expect(explain(alternative)).toContain('also allows');
+  });
+});

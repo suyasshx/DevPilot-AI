@@ -164,6 +164,8 @@ class ReportService:
             p95_latency_ms=f"{p95_latency:.1f}",
             contract_compliance_rate=f"{contract_compliance:.1f}",
             structural_validity_rate=f"{structural_validity:.1f}",
+            coverage=(run.summary_metrics or {}).get("coverage"),
+            scope=((run.summary_metrics or {}).get("scope") or {}).get("label"),
             taxonomy_counts=taxonomy_counts,
             tax_pcts=tax_pcts,
             results=enriched_results,

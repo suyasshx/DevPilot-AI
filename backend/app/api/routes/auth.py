@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...core.config import settings
 from ...core.email import send_password_reset_email, send_verification_email
@@ -23,7 +23,7 @@ from ...core.security import (
     hash_password,
     verify_password,
 )
-from ...db.session import get_db
+from ...db.session import get_db, get_session_factory
 from ...models.user import User, UserActionToken
 from ...schemas.errors import errors
 from ...schemas.auth import (
@@ -37,7 +37,7 @@ from ...schemas.auth import (
     UserResponse,
     VerifyEmailRequest,
 )
-from ...services.demo_service import DemoCapacityError, create_demo_account
+from ...services.demo_service import create_demo_account, DemoCapacityError, start_showcase_run
 from ..dependencies import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -200,7 +200,10 @@ async def login(payload: UserLoginRequest, db: AsyncSession = Depends(get_db)) -
 
 @router.post("/demo", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, summary="Start a live demo session",
              responses=errors(404))
-async def start_demo(db: AsyncSession = Depends(get_db)) -> TokenResponse:
+async def start_demo(
+    db: AsyncSession = Depends(get_db),
+    factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+) -> TokenResponse:
     """Create a throwaway demo account with a showcase project (only when DEMO_MODE is on)."""
     if not settings.DEMO_MODE:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
@@ -212,6 +215,7 @@ async def start_demo(db: AsyncSession = Depends(get_db)) -> TokenResponse:
             detail="The demo is busy right now. Please try again in a few minutes.",
             headers={"Retry-After": "300"},
         )
+    await start_showcase_run(db, factory, user)
     # A demo session lasts as long as its account (deleted after DEMO_ACCOUNT_TTL_HOURS,
     # which also invalidates this token). There is no password to sign back in with.
     return _token_response(user, expires_minutes=settings.DEMO_ACCOUNT_TTL_HOURS * 60)

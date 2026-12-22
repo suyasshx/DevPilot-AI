@@ -72,6 +72,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     refresh();
   }, [refresh, section]);
 
+  // While a run is going (started here, by the demo, or in another tab), keep the lists current.
+  const active = runs.some((r) => r.status === 'queued' || r.status === 'running');
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(refresh, 2000);
+    return () => window.clearTimeout(timer);
+  }, [active, refresh, runs]);
+
   const addProject = useCallback((p: Project) => setProjects((all) => [...(all || []), p]), []);
 
   const value = useMemo<Workspace>(

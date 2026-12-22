@@ -9,11 +9,12 @@ interface SpecsViewProps {
   endpoints: ApiEndpoint[];
   onSpecUploaded: () => void;
   onSelectEndpointForTest: (ep: ApiEndpoint) => void;
+  onTestAll: () => void;
 }
 
 const METHODS = ['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
-export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints, onSpecUploaded, onSelectEndpointForTest }) => {
+export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints, onSpecUploaded, onSelectEndpointForTest, onTestAll }) => {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
@@ -57,7 +58,13 @@ export const SpecsView: React.FC<SpecsViewProps> = ({ project, specs, endpoints,
             route's parameters, request body and documented responses from it.
           </p>
         </div>
-        <div>
+        <div className="actions">
+          {endpoints.length > 1 && (
+            <button type="button" id="btn-test-all" className="btn btn-secondary" onClick={onTestAll}>
+              <Play size={16} strokeWidth={1.5} />
+              Test the whole API
+            </button>
+          )}
           <label htmlFor="spec-file-input" className="btn btn-primary" style={{ cursor: uploading ? 'wait' : 'pointer' }}>
             {uploading ? <Loader2 size={16} strokeWidth={1.5} className="spin" /> : <Upload size={16} strokeWidth={1.5} />}
             {uploading ? 'Reading contract' : 'Upload contract'}

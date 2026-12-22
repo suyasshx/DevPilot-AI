@@ -129,3 +129,20 @@ def test_path_ids(path_schema, malformed) -> None:
     assert by_status[422]["path_params"]["item_id"] == malformed
     assert by_status[422]["expected_response_checks"]["accept_statuses"] == [404]
     assert request_violations(contract, by_status[404]) == []
+
+
+def test_a_wrong_body_breaks_the_response_rule_only() -> None:
+    contract = _contract()
+    case = _case({"name": "chair", "size": 9}, 201)
+    report = measure(contract, [case], [{"actual_status": 201, "is_passed": False, "schema_ok": False}])
+    broken = [r["id"] for r in report["rules"] if r["state"] == "broken"]
+    assert broken == ["response:201"]
+
+
+def test_boundary_strings_are_new_on_every_run() -> None:
+    from app.core.placeholders import render
+
+    cases, _ = fill_gaps(_contract(), [], ["boundary"])
+    name = next(c for c in cases if "smallest" in c["name"])["request_body"]["name"]
+    values = {render(name, f"nonce{i}") for i in range(20)}
+    assert {len(v) for v in values} == {2} and len(values) > 10

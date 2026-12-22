@@ -26,7 +26,8 @@ interface ReplayData {
   runs: Array<Record<string, unknown>>;
   run_details: Record<string, Record<string, unknown>>;
   results: Record<string, Array<Record<string, unknown>>>;
-  launches: Record<string, { response: unknown; run: Record<string, unknown> }>;
+  /** One recorded run per endpoint ID, and one over the whole API under "all". */
+  launches: Record<string, { events: [string, unknown][]; run: Record<string, unknown> }>;
 }
 
 let dataPromise: Promise<ReplayData> | null = null;
@@ -57,6 +58,25 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function findRun(data: ReplayData, idOrUuid: string): Record<string, unknown> | undefined {
   return Object.values(data.run_details).find((r) => r.id === idOrUuid || r.run_uuid === idOrUuid);
+}
+
+const REPLAY_SECONDS = 9;
+
+/** The recorded events as a live stream. Long runs are sped up so nobody waits for a recording. */
+export function eventStream(events: [string, unknown][], signal?: AbortSignal | null): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  const pause = Math.min(110, (REPLAY_SECONDS * 1000) / Math.max(events.length, 1));
+  return new ReadableStream({
+    async start(controller) {
+      for (const [type, payload] of events) {
+        if (signal?.aborted) break;
+        controller.enqueue(encoder.encode(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`));
+        await delay(pause);
+      }
+      if (signal?.aborted) controller.error(new DOMException('Aborted', 'AbortError'));
+      else controller.close();
+    },
+  });
 }
 
 /** Drop-in replacement for fetch() that serves /api/v1/* from the recording. */
@@ -108,16 +128,14 @@ export async function replayFetch(input: string, init: RequestInit = {}): Promis
     return json({ query: best, total_found: data.search[best]?.length ?? 0, results: data.search[best] ?? [] });
   }
 
-  // --- Agent launch: replay the real recorded run for that endpoint ----------
-  if (sub === '/workflows/run' && method === 'POST') {
-    const body = JSON.parse(String(init.body || '{}')) as { endpoint_id?: string };
-    const launch = body.endpoint_id ? data.launches[body.endpoint_id] : undefined;
-    await delay(1800);
-    if (!launch) {
-      return json({ detail: `No recorded run for this endpoint. ${READ_ONLY}` }, 400);
-    }
-    if (!launchedRunIds.includes(String(launch.run.id))) launchedRunIds.unshift(String(launch.run.id));
-    return json(launch.response, 201);
+  // --- Agent launch: replay the real recorded run for that endpoint, or for the whole API ----
+  if (sub === '/runs' && method === 'POST') {
+    const body = JSON.parse(String(init.body || '{}')) as { endpoint_ids?: string[] };
+    const launch = data.launches[body.endpoint_ids?.[0] ?? 'all'];
+    if (!launch) return json({ detail: `No recorded run for this endpoint. ${READ_ONLY}` }, 400);
+    const { id, run_uuid } = launch.run;
+    if (!launchedRunIds.includes(String(id))) launchedRunIds.unshift(String(id));
+    return json({ id, run_uuid, status: 'queued', endpoints: body.endpoint_ids?.length ?? data.endpoints.length }, 202);
   }
 
   // --- Runs ------------------------------------------------------------------
@@ -135,13 +153,20 @@ export async function replayFetch(input: string, init: RequestInit = {}): Promis
     if (!run) return json({ detail: 'Test run not found.' }, 404);
     const rest = runMatch[2] || '';
     if (rest === '' && method === 'GET') return json(run);
+    if (rest === '/stream') {
+      const launch = Object.values(data.launches).find((l) => l.run.id === run.id);
+      return new Response(eventStream(launch?.events ?? [['completed', {}]], init.signal), {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }
     if (rest === '/results') {
       const status = q.get('status');
       const category = q.get('failure_category');
       const items = (data.results[String(run.id)] || []).filter(
         (r) => (!status || r.status === status) && (!category || r.failure_category === category),
       );
-      return json({ total: items.length, items });
+      const skip = Number(q.get('skip')) || 0;
+      return json({ total: items.length, items: items.slice(skip) });
     }
     if (rest === '/report-link' && method === 'POST') {
       const href = `${import.meta.env.BASE_URL}replay/reports/${run.id}.html`;

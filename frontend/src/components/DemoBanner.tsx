@@ -41,7 +41,7 @@ export const DemoBanner: React.FC<{ slug: string }> = ({ slug }) => {
         </div>
         <div style={{ marginTop: '4px' }}>
           Start with <Link to={paths.runs(slug)}>Runs</Link> to see what the agent found. In{' '}
-          <Link to={paths.runAgent(slug)}>Run agent</Link>, pick <code>POST /orders</code> to {REPLAY ? 'replay' : 'start'} a run.{' '}
+          <Link to={paths.runWholeApi(slug)}>Run agent</Link>, {REPLAY ? 'replay a test of' : 'test'} the whole API and watch it live.{' '}
           <Link to={paths.knowledge(slug)}>Knowledge</Link> holds the test rules and past bug reports the agent retrieves before
           writing tests.
         </div>
