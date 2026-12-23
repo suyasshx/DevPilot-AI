@@ -131,6 +131,40 @@ def test_cancel_and_project_limit(client, project, hotel, monkeypatch) -> None:
     assert _events(client, project, ids[0])[-1][0] == "cancelled"
 
 
+def test_a_stopped_run_counts_the_tests_that_finished(client, project, hotel, monkeypatch) -> None:
+    import asyncio
+
+    from app.agent.executor import TestHarnessExecutor
+
+    real = TestHarnessExecutor.execute_test
+    hotel.api.reset("price_as_string")
+
+    async def stall_after_rooms(self, endpoint_path, *args, **kwargs):
+        if endpoint_path != "/rooms":  # the first endpoint tested
+            await asyncio.sleep(30)
+        return await real(self, endpoint_path, *args, **kwargs)
+
+    monkeypatch.setattr(TestHarnessExecutor, "execute_test", stall_after_rooms)
+    run_id = _start(client, project, hotel).json()["id"]
+    base = f"/api/v1/projects/{project}/runs/{run_id}"
+    for _ in range(200):
+        stored = client.get(f"{base}/results").json()["total"]
+        if stored:
+            break
+        time.sleep(0.05)
+    assert client.post(f"{base}/cancel").status_code == 202
+    run = _wait(client, project, run_id)
+    assert run["status"] == "cancelled"
+    assert run["total_tests"] == stored > run["failed_tests"] > 0
+    assert run["passed_tests"] + run["failed_tests"] + run["error_tests"] == stored
+    assert run["pass_rate_pct"] > 0
+    assert run["summary_metrics"]["scope"]["label"] == "8 endpoints"
+
+    # The credential isn't stored, so rerunning what finished still has to ask for it.
+    monkeypatch.setattr(TestHarnessExecutor, "execute_test", real)
+    assert client.post(f"{base}/rerun/start", json={}).status_code == 400
+
+
 def test_other_users_cannot_start_follow_or_cancel(client, project, hotel) -> None:
     run_id = _start(client, project, hotel).json()["id"]
     other = client.post("/api/v1/auth/register", json={"email": "eve@example.com", "username": "eve", "password": "Another-Pass1!"}).json()

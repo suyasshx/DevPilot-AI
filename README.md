@@ -43,7 +43,7 @@ The live demo is the real agent running on Render's free tier. If nobody has use
 - A command and a GitHub Action that fail a pull request when the API stops matching its contract. This repository uses it on its own API.
 - A dashboard in React and TypeScript that streams each run as it happens (see [Frontend](#frontend)), and self-contained HTML reports.
 - Security work: accounts with bcrypt and JWT, per-user data isolation, rate limiting, CSP, SSRF protection for test targets, and limits on what an uploaded spec can make the server do.
-- 311 automated tests: 225 for the backend, 45 for the sample API and 41 for the dashboard. CI runs the backend suite on SQLite and PostgreSQL, fails if a model change has no migration, and audits dependencies.
+- 317 automated tests: 231 for the backend, 45 for the sample API and 41 for the dashboard. CI runs the backend suite on SQLite and PostgreSQL, fails if a model change has no migration, and audits dependencies.
 
 | Landing page | Overview |
 |---|---|
@@ -329,7 +329,7 @@ Open `http://localhost:3000`, create an account and sign in.
 │   │   ├── templates/         # Offline standalone HTML report Jinja2 template
 │   │   └── validation/        # Contract coverage, schema checks, test validation, deduplication
 │   ├── alembic/               # Database migrations
-│   └── tests/                 # Unit & integration tests (225 tests)
+│   └── tests/                 # Unit & integration tests (231 tests)
 ├── frontend/                  # React 19 + TypeScript + React Router + Vite dashboard
 │   ├── src/
 │   │   ├── pages/             # Landing, Overview, Endpoints, Knowledge, Run agent, Runs

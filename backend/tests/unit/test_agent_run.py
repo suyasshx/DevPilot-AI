@@ -193,6 +193,30 @@ async def test_query_credentials_are_masked_in_the_evidence(hotel) -> None:
     assert result.request_sent["query_params"] == {"key": "***"} and "s3cret" not in json.dumps(result.request_sent)
 
 
+@pytest.mark.parametrize("name", ["X-Subscription-Key", "X-Access-Key", "Ocp-Apim-Subscription-Key", "Whatever"])
+async def test_header_credentials_are_masked_whatever_the_header_is_called(hotel, name) -> None:
+    case = GeneratedTestCaseItem(test_id_code="T", name="n", description="d", category="positive", expected_status=200)
+    result = await TestHarnessExecutor(hotel.url).execute_test(
+        "/rooms", "GET", case, "s3cret-key-value", security=[{"type": "apiKey", "in": "header", "name": name}])
+    assert result.request_sent["headers"][name] == "***"
+    assert "s3cret-key-value" not in json.dumps(vars(result))
+
+
+async def test_a_credential_the_api_repeats_is_not_stored() -> None:
+    """Some APIs quote the key in their answer, for example "Invalid key abc123"."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        key = request.headers["X-Key"]
+        return httpx.Response(200, headers={"X-Echo": key}, json={"note": f"hello {key}", "count": key, "list": [{key: 1}]})
+
+    executor = TestHarnessExecutor("http://localhost")
+    executor._client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    case = GeneratedTestCaseItem(test_id_code="T", name="n", description="d", category="positive", expected_status=200)
+    schema = {"200": {"schema": {"type": "object", "properties": {"count": {"type": "integer"}}}}}
+    result = await executor.execute_test("/x", "GET", case, "s3cret-key-value", security=API_KEY, responses=schema)
+    assert result.schema_ok is False  # the check still sees the real response
+    assert "s3cret-key-value" not in json.dumps(vars(result))
+
+
 async def test_values_in_paths_cannot_change_the_route(hotel) -> None:
     executor = TestHarnessExecutor(hotel.url)
     assert executor._url("/rooms/{id}", {"id": "a/b?c"}).endswith("/rooms/a%2Fb%3Fc")

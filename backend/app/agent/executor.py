@@ -36,6 +36,46 @@ def _is_sensitive_header(name: str) -> bool:
     return any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS)
 
 
+class Redactor:
+    """Removes a credential from anything that is stored, wherever the API puts it.
+
+    Masking known header names isn't enough: a contract can call its key header anything, and
+    some APIs quote the key in their answer.
+    """
+
+    MIN_LENGTH = 8  # shorter values would blank out ordinary text
+
+    def __init__(self, credential: Optional[str]) -> None:
+        secrets = {credential or ""}
+        if credential and ":" in credential:  # user:password, sent base64-encoded
+            secrets |= {base64.b64encode(credential.encode()).decode(), credential.split(":", 1)[1]}
+        self.secrets = sorted((s for s in secrets if len(s) >= self.MIN_LENGTH), key=len, reverse=True)
+
+    def clean(self, value: Any) -> Any:
+        """Copy of a JSON value without the credential."""
+        if isinstance(value, str):
+            for secret in self.secrets:
+                value = value.replace(secret, "***")
+            return value
+        if isinstance(value, dict):
+            return {self.clean(k): self.clean(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.clean(v) for v in value]
+        return value
+
+    def clean_message(self, text: str) -> str:
+        """Like clean(), for messages, which may quote only the beginning of a long credential."""
+        for secret in self.secrets:
+            start = text.find(secret[: self.MIN_LENGTH])
+            while start >= 0:
+                end = start
+                while end < len(text) and end - start < len(secret) and text[end] == secret[end - start]:
+                    end += 1
+                text = text[:start] + "***" + text[end:]
+                start = text.find(secret[: self.MIN_LENGTH], start + 3)
+        return text
+
+
 def _describe(violations: List[Violation], limit: int = 5) -> List[str]:
     """Readable problems, with the same one in every item of a list reported once."""
     groups: Dict[Tuple[str, str, str], List[Violation]] = {}
@@ -61,7 +101,7 @@ def apply_credentials(
 ) -> Tuple[Dict[str, str], Dict[str, Any], Optional[str]]:
     """Put the caller's credential where the contract says it belongs.
 
-    Returns (headers, query, name of the query parameter holding it, if any). A test asks for no
+    Returns (headers, query, name of the header or query parameter it was put in, if any). A test asks for no
     credentials with an empty Authorization header, or for a bad one with {{INVALID}}. Any other
     value it wrote itself is kept, unless the test needs to get in: a generator can't know a
     real token, so its made-up one is replaced.
@@ -89,13 +129,14 @@ def apply_credentials(
             return headers, query, key
         if where == "cookie":
             headers["Cookie"] = f"{key}={credential}"
-        else:
-            headers[key] = credential
-    elif str(scheme.get("scheme", "")).lower() == "basic":
+            return headers, query, "Cookie"
+        headers[key] = credential
+        return headers, query, key
+    if str(scheme.get("scheme", "")).lower() == "basic":
         headers["Authorization"] = "Basic " + base64.b64encode(credential.encode()).decode()
     else:
         headers["Authorization"] = f"Bearer {credential}"
-    return headers, query, None
+    return headers, query, "Authorization"
 
 
 @dataclass
@@ -200,7 +241,7 @@ class TestHarnessExecutor:
         except httpx.HTTPError:
             return None, None
         try:
-            return resp.status_code, resp.json()
+            return resp.status_code, Redactor(credential).clean(resp.json())
         except ValueError:
             return resp.status_code, None
 
@@ -224,7 +265,8 @@ class TestHarnessExecutor:
         query = render(test_case.query_params, self.nonce)
         body = render(test_case.request_body, self.nonce)
         sends_body = method in ("POST", "PUT", "PATCH") and (bool(body) or has_body)
-        headers, query, secret_param = apply_credentials(
+        redactor = Redactor(auth_token_override)
+        headers, query, secret_name = apply_credentials(
             render(test_case.request_headers, self.nonce), query, auth_token_override, security,
             expects_success=200 <= test_case.expected_status < 300,
         )
@@ -232,10 +274,10 @@ class TestHarnessExecutor:
         # Request payload record (sanitized)
         request_record = {
             "method": method,
-            "url": full_url,
-            "headers": {k: ("***" if _is_sensitive_header(k) else v) for k, v in headers.items()},
-            "query_params": {k: ("***" if k == secret_param else v) for k, v in query.items()},
-            "body": body,
+            "url": redactor.clean(full_url),
+            "headers": {k: ("***" if k == secret_name or _is_sensitive_header(k) else redactor.clean(v)) for k, v in headers.items()},
+            "query_params": {k: ("***" if k == secret_name else redactor.clean(v)) for k, v in query.items()},
+            "body": redactor.clean(body),
         }
 
         def outcome(**kwargs: Any) -> ExecutionResultItem:
@@ -250,8 +292,8 @@ class TestHarnessExecutor:
             )
 
         def unreachable(error_type: str, evidence: str, message: str) -> ExecutionResultItem:
-            return outcome(actual_status=None, is_passed=False, assertion_evidence=[evidence],
-                           error_type=error_type, error_message=message)
+            return outcome(actual_status=None, is_passed=False, assertion_evidence=[redactor.clean_message(evidence)],
+                           error_type=error_type, error_message=redactor.clean_message(message))
 
         start_time = time.perf_counter()
         try:
@@ -265,13 +307,13 @@ class TestHarnessExecutor:
         except Exception as exc:
             return unreachable("execution_exception", f"Execution exception: {exc}", str(exc))
 
-        self._judge(result, resp, test_case, responses or {})
+        self._judge(result, resp, test_case, responses or {}, redactor)
         return result
 
     @staticmethod
     def _judge(result: ExecutionResultItem, resp: httpx.Response, test_case: GeneratedTestCaseItem,
-               responses: Dict[str, Any]) -> None:
-        """Compare the response with the test's expectations and the contract."""
+               responses: Dict[str, Any], redactor: Redactor) -> None:
+        """Compare the response with the test's expectations and the contract, then store it without the credential."""
         try:
             body = resp.json()
         except ValueError:
@@ -313,7 +355,8 @@ class TestHarnessExecutor:
         result.is_passed = not problems
         if problems:
             result.error_type = "assertion_error" if actual != 500 else "server_crash"
-            result.error_message = "; ".join(problems)
-        result.response_headers = {k: ("***" if _is_sensitive_header(k) else v) for k, v in resp.headers.items()}
-        result.response_body = body if len(resp.content) <= MAX_STORED_BODY_BYTES else {
-            "truncated": f"{len(resp.content)} bytes, first 2,000 characters shown", "preview": resp.text[:2000]}
+            result.error_message = redactor.clean_message("; ".join(problems))
+        result.assertion_evidence = [redactor.clean_message(line) for line in evidence]
+        result.response_headers = {k: ("***" if _is_sensitive_header(k) else redactor.clean(v)) for k, v in resp.headers.items()}
+        result.response_body = redactor.clean(body) if len(resp.content) <= MAX_STORED_BODY_BYTES else {
+            "truncated": f"{len(resp.content)} bytes, first 2,000 characters shown", "preview": redactor.clean(resp.text)[:2000]}

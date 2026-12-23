@@ -286,6 +286,7 @@ class ExecutionService:
         scope = (run.summary_metrics or {}).get("scope")
         try:
             run.status, run.started_at = "running", utc_now()
+            run.summary_metrics = {"scope": scope, "used_credential": bool(request.auth_token_override)}
             await db.commit()
             rows = await ExecutionService._rows_to_rerun(db, run.parent_run_id, request.failed_only)
             by_endpoint: Dict[str, tuple] = {}

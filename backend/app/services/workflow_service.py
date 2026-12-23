@@ -123,15 +123,19 @@ def store_result(db: AsyncSession, run_id: str, case_id: str, result: Dict[str, 
     ))
 
 
-def finish_run(db: AsyncSession, run: TestRun, metrics: Dict[str, Any]) -> None:
-    """Write a completed run's totals and evaluation."""
-    run.status = "completed"
-    run.completed_at = utc_now()
+def _set_totals(run: TestRun, metrics: Dict[str, Any]) -> None:
     run.total_tests = metrics["total_tests"]
     run.passed_tests = metrics["passed_tests"]
     run.failed_tests = metrics["failed_tests"]
     run.error_tests = metrics["error_tests"]
     run.summary_metrics = metrics
+
+
+def finish_run(db: AsyncSession, run: TestRun, metrics: Dict[str, Any]) -> None:
+    """Write a completed run's totals and evaluation."""
+    run.status = "completed"
+    run.completed_at = utc_now()
+    _set_totals(run, metrics)
     db.add(TestEvaluation(
         run_id=run.id,
         structural_validity_rate=metrics["structural_validity_rate"],
@@ -152,6 +156,10 @@ async def stop_run(db: AsyncSession, run_id: str, status: str, log: RunLog, mess
     log.add(message)
     run.status = status
     run.completed_at = utc_now()
+    # Results are stored endpoint by endpoint, so the totals have to cover the ones that finished.
+    stored = (await db.execute(
+        select(TestResult.failure_category, TestResult.response_time_ms).where(TestResult.run_id == run_id))).all()
+    _set_totals(run, {**(run.summary_metrics or {}), **compute([c for c, _ in stored], [ms for _, ms in stored])})
     log.store(db, run_id)
     await db.commit()
 
@@ -182,6 +190,7 @@ async def execute_run(
 
     try:
         run.status, run.started_at = "running", utc_now()
+        run.summary_metrics = {"scope": scope, "used_credential": bool(credential)}
         await db.commit()
         ordered = sorted(endpoints, key=_endpoint_order)
         siblings: Dict[str, List[Dict[str, Any]]] = {}
