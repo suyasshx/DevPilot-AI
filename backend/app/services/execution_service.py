@@ -3,19 +3,17 @@ DevPilot AI - Test Execution and Regression Rerun Service.
 Manages querying test run telemetry, results inspection, and deterministic regression reruns.
 """
 
-import uuid
-import numpy as np
+import asyncio
+import logging
 from datetime import datetime
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
 from sqlalchemy.orm import selectinload
 
-from ..models.execution import TestRun, TestResult, ExecutionLog
-from ..models.evaluation import TestEvaluation
+from ..models.execution import TestRun, TestResult
 from ..models.test_case import TestCase
 from ..models.spec import ApiEndpoint
-from ..schemas.test_case import GeneratedTestCaseItem
 from ..schemas.execution import (
     TestRunSummaryResponse,
     TestRunDetailResponse,
@@ -26,10 +24,15 @@ from ..schemas.execution import (
     PaginatedTestRunsResponse,
     PaginatedTestResultsResponse,
 )
-from ..agent.executor import TestHarnessExecutor, ExecutionResultItem
-from ..agent.classifier import FailureTaxonomyClassifier, FailureClassification
-from ..services.telemetry_broadcaster import telemetry_broadcaster
+from ..agent.executor import TargetNotAllowed, TestHarnessExecutor
+from ..agent.metrics import classify, compute, merge_coverage
+from ..agent.resources import ResourceResolver
+from ..agent.runner import run_tests
+from ..agent.tools import endpoint_meta
 from ..db.base import utc_now
+from .workflow_service import Emit, RunLog, create_run, finish_run, sibling_endpoints, stop_run, store_result
+
+logger = logging.getLogger(__name__)
 
 
 def _calc_duration(started_at: Optional[datetime], completed_at: Optional[datetime]) -> Optional[float]:
@@ -42,6 +45,40 @@ def _calc_pass_rate(total: int, passed: int) -> float:
     if total <= 0:
         return 0.0
     return round((passed / total) * 100.0, 2)
+
+
+def _for_lists(metrics: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Run metrics without the per-rule coverage detail, which only the run's own page needs."""
+    metrics = dict(metrics or {})
+    if isinstance(metrics.get("coverage"), dict):
+        metrics["coverage"] = {k: v for k, v in metrics["coverage"].items() if k != "endpoints"}
+    return metrics
+
+
+def _result_response(result: TestResult, case: TestCase, endpoint: Optional[ApiEndpoint]) -> TestResultResponse:
+    return TestResultResponse(
+        id=result.id,
+        run_id=result.run_id,
+        test_case_id=result.test_case_id,
+        test_id_code=case.test_id_code,
+        test_name=case.name,
+        description=case.description,
+        category=case.category,
+        method=endpoint.method if endpoint else None,
+        path=endpoint.path if endpoint else None,
+        source=case.generation_model,
+        requires_review=case.requires_review,
+        status=result.status,
+        failure_category=result.failure_category,
+        request_sent_sanitized=result.request_sent_sanitized or {},
+        response_status_code=result.response_status_code,
+        response_headers_sanitized=result.response_headers_sanitized or {},
+        response_body_sanitized=result.response_body_sanitized or {},
+        response_time_ms=result.response_time_ms,
+        assertion_evidence=result.assertion_evidence or [],
+        error_message=result.error_message,
+        created_at=result.created_at,
+    )
 
 
 class ExecutionService:
@@ -84,7 +121,7 @@ class ExecutionService:
                 failed_tests=r.failed_tests,
                 error_tests=r.error_tests,
                 pass_rate_pct=_calc_pass_rate(r.total_tests, r.passed_tests),
-                summary_metrics=r.summary_metrics or {},
+                summary_metrics=_for_lists(r.summary_metrics),
                 created_at=r.created_at,
             )
             for r in runs
@@ -163,8 +200,9 @@ class ExecutionService:
             return PaginatedTestResultsResponse(total=0, items=[])
 
         stmt = (
-            select(TestResult, TestCase)
+            select(TestResult, TestCase, ApiEndpoint)
             .join(TestCase, TestResult.test_case_id == TestCase.id)
+            .outerjoin(ApiEndpoint, TestCase.endpoint_id == ApiEndpoint.id)
             .where(TestResult.run_id == resolved_run_id)
         )
         if status_filter:
@@ -178,29 +216,7 @@ class ExecutionService:
         stmt = stmt.order_by(TestResult.created_at.asc()).offset(skip).limit(limit)
         rows = (await db.execute(stmt)).all()
 
-        items = []
-        for result, test_case in rows:
-            items.append(
-                TestResultResponse(
-                    id=result.id,
-                    run_id=result.run_id,
-                    test_case_id=result.test_case_id,
-                    test_id_code=test_case.test_id_code,
-                    test_name=test_case.name,
-                    category=test_case.category,
-                    status=result.status,
-                    failure_category=result.failure_category,
-                    request_sent_sanitized=result.request_sent_sanitized or {},
-                    response_status_code=result.response_status_code,
-                    response_headers_sanitized=result.response_headers_sanitized or {},
-                    response_body_sanitized=result.response_body_sanitized or {},
-                    response_time_ms=result.response_time_ms,
-                    assertion_evidence=result.assertion_evidence or [],
-                    error_message=result.error_message,
-                    created_at=result.created_at,
-                )
-            )
-
+        items = [_result_response(*row) for row in rows]
         return PaginatedTestResultsResponse(total=total, items=items)
 
     @staticmethod
@@ -210,33 +226,121 @@ class ExecutionService:
     ) -> Optional[TestResultResponse]:
         """Fetch a single TestResult with its linked TestCase metadata."""
         stmt = (
-            select(TestResult, TestCase)
+            select(TestResult, TestCase, ApiEndpoint)
             .join(TestCase, TestResult.test_case_id == TestCase.id)
+            .outerjoin(ApiEndpoint, TestCase.endpoint_id == ApiEndpoint.id)
             .where(TestResult.id == result_id)
         )
         row = (await db.execute(stmt)).first()
-        if not row:
-            return None
+        return _result_response(*row) if row else None
 
-        result, test_case = row
-        return TestResultResponse(
-            id=result.id,
-            run_id=result.run_id,
-            test_case_id=result.test_case_id,
-            test_id_code=test_case.test_id_code,
-            test_name=test_case.name,
-            category=test_case.category,
-            status=result.status,
-            failure_category=result.failure_category,
-            request_sent_sanitized=result.request_sent_sanitized or {},
-            response_status_code=result.response_status_code,
-            response_headers_sanitized=result.response_headers_sanitized or {},
-            response_body_sanitized=result.response_body_sanitized or {},
-            response_time_ms=result.response_time_ms,
-            assertion_evidence=result.assertion_evidence or [],
-            error_message=result.error_message,
-            created_at=result.created_at,
+    @staticmethod
+    async def prepare_rerun(
+        db: AsyncSession,
+        project_id: str,
+        run_identifier: str,
+        request: TestRunRerunRequest,
+    ) -> TestRun:
+        """Store a queued rerun of an earlier run. Raises ValueError when there is nothing to rerun."""
+        source = (await db.execute(
+            select(TestRun)
+            .where(TestRun.project_id == project_id)
+            .where((TestRun.id == run_identifier) | (TestRun.run_uuid == run_identifier))
+        )).scalar_one_or_none()
+        if not source:
+            raise ValueError(f"Source test run '{run_identifier}' not found in project '{project_id}'.")
+        if (source.summary_metrics or {}).get("used_credential") and not request.auth_token_override:
+            # Credentials are never stored. Without one, every protected endpoint would look broken.
+            raise ValueError("This run used a credential, which is not stored. Send it again to rerun.")
+        rows = await ExecutionService._rows_to_rerun(db, source.id, request.failed_only)
+        if not rows:
+            raise ValueError("No failed tests found to rerun in this test run." if request.failed_only
+                             else "No test cases found in this test run to rerun.")
+        endpoints = list({e.id: e for _, e in rows}.values())
+        return await create_run(db, project_id, endpoints, request.target_base_url or source.target_base_url,
+                                parent_run_id=source.id, prefix="rerun")
+
+    @staticmethod
+    async def _rows_to_rerun(db: AsyncSession, source_run_id: str, failed_only: bool) -> List[Any]:
+        stmt = (
+            select(TestCase, ApiEndpoint)
+            .join(TestResult, TestResult.test_case_id == TestCase.id)
+            .join(ApiEndpoint, TestCase.endpoint_id == ApiEndpoint.id)
+            .where(TestResult.run_id == source_run_id)
+            .order_by(TestResult.created_at.asc())
         )
+        if failed_only:
+            stmt = stmt.where(TestResult.status != "passed")
+        return list((await db.execute(stmt)).all())
+
+    @staticmethod
+    async def execute_rerun(
+        db: AsyncSession,
+        run: TestRun,
+        request: TestRunRerunRequest,
+        emit: Optional[Emit] = None,
+    ) -> TestRun:
+        """Send the source run's tests again, unchanged, and store the results as a new run."""
+        run_id = run.id
+        log = RunLog(emit)
+        scope = (run.summary_metrics or {}).get("scope")
+        try:
+            run.status, run.started_at = "running", utc_now()
+            run.summary_metrics = {"scope": scope, "used_credential": bool(request.auth_token_override)}
+            await db.commit()
+            rows = await ExecutionService._rows_to_rerun(db, run.parent_run_id, request.failed_only)
+            by_endpoint: Dict[str, tuple] = {}
+            for case, endpoint in rows:
+                by_endpoint.setdefault(endpoint.id, (endpoint, []))[1].append(case)
+            log.add(f"[RERUN] Repeating {len(rows)} {'failed ' if request.failed_only else ''}tests against {run.target_base_url}.")
+
+            categories: List[str] = []
+            latencies: List[float] = []
+            coverage: List[Dict[str, Any]] = []
+            skipped: List[Dict[str, str]] = []
+            async with TestHarnessExecutor(base_url=run.target_base_url) as executor:
+                for position, (endpoint, cases) in enumerate(by_endpoint.values(), 1):
+                    if emit:
+                        emit("endpoint", {"index": position, "count": len(by_endpoint),
+                                          "method": endpoint.method, "path": endpoint.path})
+                    resolver = ResourceResolver(executor, await sibling_endpoints(db, endpoint),
+                                                request.auth_token_override, log=log.add)
+                    await db.commit()
+                    tests = [{
+                        "test_id_code": c.test_id_code, "name": c.name, "description": c.description or "",
+                        "category": c.category, "priority": c.priority, "request_headers": c.request_headers or {},
+                        "path_params": c.path_params or {}, "query_params": c.query_params or {},
+                        "request_body": c.request_body or {}, "expected_status": c.expected_status,
+                        "expected_response_checks": c.expected_response_checks or {},
+                        "source_references": c.source_references or [], "requires_review": c.requires_review,
+                    } for c in cases]
+                    ids = {c.test_id_code: c.id for c in cases}
+                    outcome = await run_tests(executor, resolver, endpoint_meta(endpoint), tests, log.add, emit)
+                    for sent, result in zip(outcome.sent, outcome.results):
+                        category = classify(result).category
+                        categories.append(category)
+                        latencies.append(result["response_time_ms"])
+                        store_result(db, run_id, ids[sent["test_id_code"]], result, category)
+                        log.add(f"[RERUN] {sent['test_id_code']}: {'passed' if category == 'none' else category.replace('_', ' ')}")
+                    coverage.append(outcome.coverage())
+                    skipped += outcome.skipped
+                    await db.commit()
+
+            metrics = compute(categories, latencies, coverage=merge_coverage(coverage))
+            metrics.update(scope=scope, used_credential=bool(request.auth_token_override), skipped_tests=skipped[:100])
+            finish_run(db, run, metrics)
+            log.store(db, run_id)
+            await db.commit()
+            return run
+        except asyncio.CancelledError:
+            await stop_run(db, run_id, "cancelled", log, "[STOPPED] The run was cancelled.")
+            raise
+        except TargetNotAllowed as exc:
+            await stop_run(db, run_id, "failed", log, f"[ERROR] {exc}")
+            raise ValueError(str(exc)) from exc
+        except Exception:
+            await stop_run(db, run_id, "failed", log, "[ERROR] The run stopped because of an internal error.")
+            raise
 
     @staticmethod
     async def rerun_run(
@@ -245,194 +349,6 @@ class ExecutionService:
         run_identifier: str,
         request: TestRunRerunRequest,
     ) -> TestRun:
-        """
-        Execute regression rerun of a previous test run.
-        Optionally filters for only failed tests.
-        """
-        # Resolve source run
-        run_stmt = (
-            select(TestRun)
-            .where(TestRun.project_id == project_id)
-            .where((TestRun.id == run_identifier) | (TestRun.run_uuid == run_identifier))
-        )
-        source_run = (await db.execute(run_stmt)).scalar_one_or_none()
-        if not source_run:
-            raise ValueError(f"Source test run '{run_identifier}' not found in project '{project_id}'.")
-
-        # Load previous results joined with TestCase and ApiEndpoint
-        results_stmt = (
-            select(TestResult, TestCase, ApiEndpoint)
-            .join(TestCase, TestResult.test_case_id == TestCase.id)
-            .join(ApiEndpoint, TestCase.endpoint_id == ApiEndpoint.id)
-            .where(TestResult.run_id == source_run.id)
-        )
-        if request.failed_only:
-            results_stmt = results_stmt.where(TestResult.status != "passed")
-
-        rows = (await db.execute(results_stmt)).all()
-        if not rows:
-            if request.failed_only:
-                raise ValueError("No failed tests found to rerun in this test run.")
-            raise ValueError("No test cases found in this test run to rerun.")
-
-        target_base_url = request.target_base_url or source_run.target_base_url
-        new_run_uuid = f"rerun-{uuid.uuid4().hex[:12]}"
-        now = utc_now()
-
-        # Create new TestRun record
-        new_run = TestRun(
-            project_id=project_id,
-            parent_run_id=source_run.id,
-            run_uuid=new_run_uuid,
-            target_base_url=target_base_url,
-            status="running",
-            started_at=now,
-        )
-        db.add(new_run)
-        await db.flush()
-
-        logs: List[str] = [
-            f"[RERUN] Initialized regression rerun '{new_run_uuid}' based on parent run '{source_run.run_uuid}'.",
-            f"[RERUN] Target base URL: {target_base_url}. Re-executing {len(rows)} test cases (failed_only={request.failed_only}).",
-        ]
-        for l in logs:
-            await telemetry_broadcaster.publish(new_run.id, "log", {"message": l})
-            await telemetry_broadcaster.publish(new_run_uuid, "log", {"message": l})
-
-        executor = TestHarnessExecutor(base_url=target_base_url)
-        latencies: List[float] = []
-        passed_count = 0
-        failed_count = 0
-        error_count = 0
-
-        taxonomy_counts: Dict[str, int] = {
-            "none": 0,
-            "generation_error": 0,
-            "invalid_test": 0,
-            "contract_violation": 0,
-            "execution_error": 0,
-            "infrastructure_failure": 0,
-        }
-
-        # Execute tests sequentially
-        for prev_result, test_case, endpoint in rows:
-            tc_item = GeneratedTestCaseItem(
-                test_id_code=test_case.test_id_code,
-                name=test_case.name,
-                description=test_case.description or "",
-                category=test_case.category,
-                priority=test_case.priority,
-                request_headers=test_case.request_headers or {},
-                path_params=test_case.path_params or {},
-                query_params=test_case.query_params or {},
-                request_body=test_case.request_body or {},
-                expected_status=test_case.expected_status,
-                expected_response_checks=test_case.expected_response_checks or {},
-                source_references=test_case.source_references or [],
-                requires_review=test_case.requires_review,
-            )
-
-            res: ExecutionResultItem = await executor.execute_test(
-                endpoint_path=endpoint.path,
-                http_method=endpoint.method,
-                test_case=tc_item,
-                auth_token_override=request.auth_token_override,
-            )
-
-            latencies.append(res.response_time_ms)
-
-            # Classify
-            if res.is_passed:
-                cat_name = "none"
-                status_str = "passed"
-                passed_count += 1
-            else:
-                verdict: FailureClassification = FailureTaxonomyClassifier.classify(
-                    expected_status=res.expected_status,
-                    actual_status=res.actual_status,
-                    response_body=res.response_body,
-                    error_type=res.error_type,
-                    error_message=res.error_message,
-                )
-                cat_name = verdict.category
-                if cat_name in ("execution_error", "infrastructure_failure"):
-                    status_str = "error"
-                    error_count += 1
-                else:
-                    status_str = "failed"
-                    failed_count += 1
-
-            taxonomy_counts[cat_name] = taxonomy_counts.get(cat_name, 0) + 1
-
-            # Save TestResult
-            sanitized_body = res.response_body if isinstance(res.response_body, (dict, list)) else {"raw": res.response_body}
-            new_result = TestResult(
-                run_id=new_run.id,
-                test_case_id=test_case.id,
-                status=status_str,
-                failure_category=cat_name,
-                request_sent_sanitized=res.request_sent or {},
-                response_status_code=res.actual_status,
-                response_headers_sanitized=res.response_headers or {},
-                response_body_sanitized=sanitized_body,
-                response_time_ms=res.response_time_ms,
-                assertion_evidence=res.assertion_evidence or [],
-                error_message=res.error_message,
-            )
-            db.add(new_result)
-
-            log_msg = f"[RERUN] {test_case.test_id_code} -> {status_str.upper()} ({res.response_time_ms:.1f}ms, taxonomy: {cat_name})"
-            logs.append(log_msg)
-            await telemetry_broadcaster.publish(new_run.id, "log", {"message": log_msg})
-            await telemetry_broadcaster.publish(new_run_uuid, "log", {"message": log_msg})
-
-        # Calculate metrics
-        total_tests = len(rows)
-        pass_rate = round((passed_count / total_tests) * 100.0, 2) if total_tests > 0 else 0.0
-        avg_latency = float(np.mean(latencies)) if latencies else 0.0
-        p95_latency = float(np.percentile(latencies, 95)) if latencies else 0.0
-
-        metrics = {
-            "total_tests": total_tests,
-            "passed_tests": passed_count,
-            "failed_tests": failed_count,
-            "error_tests": error_count,
-            "pass_rate": pass_rate,
-            "avg_latency_ms": round(avg_latency, 2),
-            "p95_latency_ms": round(p95_latency, 2),
-            "taxonomy_breakdown": taxonomy_counts,
-        }
-
-        # Update new_run
-        completed_time = utc_now()
-        new_run.status = "completed"
-        new_run.completed_at = completed_time
-        new_run.total_tests = total_tests
-        new_run.passed_tests = passed_count
-        new_run.failed_tests = failed_count
-        new_run.error_tests = error_count
-        new_run.summary_metrics = metrics
-
-        # Evaluation
-        new_eval = TestEvaluation(
-            run_id=new_run.id,
-            structural_validity_rate=100.0,
-            contract_compliance_rate=100.0,
-            pass_rate=pass_rate,
-            avg_latency_ms=round(avg_latency, 2),
-            p95_latency_ms=round(p95_latency, 2),
-        )
-        db.add(new_eval)
-
-        # Execution Logs
-        for msg in logs:
-            db.add(ExecutionLog(run_id=new_run.id, log_level="INFO", message=msg))
-
-        await db.commit()
-        await db.refresh(new_run)
-
-        # Broadcast completion
-        await telemetry_broadcaster.publish(new_run.id, "completed", {"run_uuid": new_run_uuid, "metrics": metrics})
-        await telemetry_broadcaster.publish(new_run_uuid, "completed", {"run_uuid": new_run_uuid, "metrics": metrics})
-
-        return new_run
+        """Rerun an earlier run, optionally only its failed tests, and wait for the result."""
+        run = await ExecutionService.prepare_rerun(db, project_id, run_identifier, request)
+        return await ExecutionService.execute_rerun(db, run, request)

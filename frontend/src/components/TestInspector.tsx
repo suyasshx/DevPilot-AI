@@ -18,13 +18,24 @@ interface Props {
   onClose: () => void;
 }
 
+/** Who wrote a test: the coverage step, the offline generator, or a language model. */
+export function writtenBy(source: string | null | undefined): string {
+  if (!source || source === 'unknown') return '';
+  if (source === 'contract-coverage') return 'Added to check a contract rule nothing else tested';
+  if (source === 'offline-contract-generator') return 'Written from the contract by the offline generator';
+  return `Written by ${source}`;
+}
+
 /** One plain sentence on what happened, built only from the recorded evidence. */
 export function explain(r: TestResult): string {
   const actual = r.response_status_code;
   const expected = expectedStatus(r);
   if (actual == null) return 'The API never answered, so nothing could be checked.';
+  if (r.status === 'passed' && expected !== actual) return `The API answered ${actual}, which the contract also allows here.`;
+  if (expected != null && expected < 300 && (actual === 422 || actual === 400))
+    return `The contract says this request is valid. The API refused it with ${actual}.`;
   if (expected != null && expected !== actual)
-    return `The contract expects ${expected} for this request. The API answered ${actual}.`;
+    return `${r.requires_review ? 'The expected answer is' : 'The contract expects'} ${expected}${r.requires_review ? '' : ' for this request'}. The API answered ${actual}.`;
   if (violations(r).length > 0 || (r.status !== 'passed' && r.assertion_evidence.some((l) => /schema check failed/i.test(l))))
     return `The status code was right (${actual}), but the response body breaks the documented schema.`;
   if (r.status === 'passed') return `The API answered ${actual}, as the contract says it should.`;
@@ -60,7 +71,7 @@ export const TestInspector: React.FC<Props> = ({ result: r, position, total, onP
     <Dialog labelledBy={titleId} onClose={onClose} placement="right" className="drawer" initialFocus={heading}>
       <header className="drawer-head">
         <div className="drawer-meta">
-          <span className="mono muted">{r.test_id_code}</span>
+          <span className="mono muted">{r.path ? `${r.method} ${r.path}` : r.test_id_code}</span>
           <ResultStatus result={r} />
           <StatusCodes result={r} />
         </div>
@@ -147,6 +158,12 @@ export const TestInspector: React.FC<Props> = ({ result: r, position, total, onP
 
         <section aria-labelledby={`${titleId}-checks`}>
           <h3 id={`${titleId}-checks`}>Checks</h3>
+          {(r.description || writtenBy(r.source)) && (
+            <p className="secondary test-about">
+              {r.description} {writtenBy(r.source) && <span className="muted">{writtenBy(r.source)}.</span>}
+              {r.requires_review && <span className="muted"> The contract doesn&apos;t state this outright, so a person should confirm it.</span>}
+            </p>
+          )}
           {r.assertion_evidence?.length ? (
             <ul className="checks">
               {r.assertion_evidence.map((ev, i) => (

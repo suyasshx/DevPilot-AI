@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from ..schemas.test_case import GeneratedTestCaseItem
 from ..models.spec import ApiEndpoint
 from ..core.config import settings
+from .coverage import body_schema_of, contract_from_meta, request_violations
 
 logger = logging.getLogger(__name__)
 
@@ -107,52 +108,24 @@ class ContractValidator:
                 )
                 requires_review = True
 
-        # 5. Request Body Validation
-        body_schema = endpoint.request_body_schema or {}
+        # 5. Request Validation: a test that expects success has to send a request the contract allows,
+        # otherwise a correct API would "fail" it.
+        contract = contract_from_meta({
+            "path": endpoint.path, "method": endpoint.method, "auth_required": endpoint.auth_required,
+            "parameters_schema": params_schema, "request_body_schema": endpoint.request_body_schema,
+            "responses_schema": declared_responses,
+        })
+        body_schema = body_schema_of(contract["request_body_schema"])
         has_body_schema = bool(body_schema)
-
-        if endpoint.method.upper() in ("POST", "PUT", "PATCH"):
-            # Check if body is marked required in contract
-            is_body_required = body_schema.get("required", False) if isinstance(body_schema, dict) else False
-
-            if is_body_required and test_case.category == "positive" and not test_case.request_body:
-                errors.append(
-                    f"Endpoint requires a request body according to contract, but positive test has empty request_body."
-                )
-
-            # Deep check schema properties if present
-            schema_content = body_schema.get("schema", {}) if isinstance(body_schema, dict) else {}
-            required_properties = schema_content.get("required", []) if isinstance(schema_content, dict) else []
-            properties = schema_content.get("properties", {}) if isinstance(schema_content, dict) else {}
-
-            if test_case.category == "positive" and required_properties:
-                for req_prop in required_properties:
-                    if req_prop not in test_case.request_body:
-                        errors.append(
-                            f"Positive test body is missing required schema property '{req_prop}'."
-                        )
-
-            # Check for property type mismatches in positive tests
-            if test_case.category == "positive" and properties:
-                for prop_name, prop_val in test_case.request_body.items():
-                    if prop_name in properties:
-                        expected_type = properties[prop_name].get("type")
-                        if expected_type == "integer" and not isinstance(prop_val, int):
-                            errors.append(
-                                f"Property '{prop_name}' expected integer type, received {type(prop_val).__name__}."
-                            )
-                        elif expected_type == "string" and not isinstance(prop_val, str):
-                            errors.append(
-                                f"Property '{prop_name}' expected string type, received {type(prop_val).__name__}."
-                            )
-                        elif expected_type == "array" and not isinstance(prop_val, list):
-                            errors.append(
-                                f"Property '{prop_name}' expected array type, received {type(prop_val).__name__}."
-                            )
-                        elif expected_type == "object" and not isinstance(prop_val, dict):
-                            errors.append(
-                                f"Property '{prop_name}' expected object type, received {type(prop_val).__name__}."
-                            )
+        if test_case.category == "positive" or 200 <= test_case.expected_status < 300:
+            if endpoint.method.upper() in ("POST", "PUT", "PATCH") and not test_case.request_body and (
+                (endpoint.request_body_schema or {}).get("_required") or (endpoint.request_body_schema or {}).get("required") is True
+            ):
+                errors.append("The contract requires a request body, but this test sends none.")
+            for problem in request_violations(contract, test_case.model_dump())[:5]:
+                if problem.path == "query" or (problem.path.startswith("path") and problem.keyword == "type"):
+                    continue  # reported above, or an ID that is replaced by a real one before sending
+                errors.append(f"Expects success but its request breaks the contract: {problem}")
 
         # 6. Security & SSRF Protection Headers Check
         disallowed_header_keys = {"x-forwarded-host", "x-forwarded-for", "forwarded"}

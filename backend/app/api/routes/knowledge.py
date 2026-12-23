@@ -14,6 +14,7 @@ from ...core.config import settings
 from ...models.project import Project
 from ...models.knowledge import KnowledgeDocument, DocumentChunk
 from ..dependencies import get_project_or_404
+from ...schemas.errors import errors
 from ...schemas.knowledge import (
     KnowledgeDocumentResponse,
     SearchQueryRequest,
@@ -29,11 +30,12 @@ logger = logging.getLogger(__name__)
 ALLOWED_DOC_TYPES = {"qa_guideline", "bug_report", "auth_rule"}
 MAX_BENCHMARK_FILE_BYTES = 1 * 1024 * 1024
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["Knowledge Base & RAG"])
+router = APIRouter(prefix="/projects/{project_id}", tags=["Knowledge Base & RAG"], responses=errors(404))
 
 
 @router.post(
     "/knowledge/upload",
+    responses=errors(400, 413),
     response_model=KnowledgeDocumentResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Upload QA guideline or synthetic bug report",

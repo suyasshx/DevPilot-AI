@@ -1,0 +1,39 @@
+{
+  "bugs": 38,
+  "found": 35,
+  "false_alarms": 0,
+  "tests": 94,
+  "rules_tested": 120,
+  "rules": 120,
+  "by_kind": {
+    "input": {
+      "found": 15,
+      "total": 15
+    },
+    "crash": {
+      "found": 4,
+      "total": 4
+    },
+    "auth": {
+      "found": 4,
+      "total": 4
+    },
+    "response": {
+      "found": 7,
+      "total": 7
+    },
+    "status": {
+      "found": 2,
+      "total": 2
+    },
+    "logic": {
+      "found": 3,
+      "total": 6
+    }
+  },
+  "missed": [
+    "total_ignores_nights",
+    "limit_not_applied",
+    "type_filter_not_applied"
+  ]
+}

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router';
 import { Play, ArrowRight } from 'lucide-react';
 import { useWorkspace } from '../state/workspace';
-import { RunCells } from '../components/ui';
+import { RunCells, runLabel } from '../components/ui';
 import { PassRateChart } from '../components/PassRateChart';
 import { PageSkeleton } from '../components/Skeleton';
 import { paths } from '../lib/paths';
@@ -20,18 +20,23 @@ const STEPS = [
   },
   {
     to: (slug: string) => paths.runAgent(slug),
-    title: 'Run the agent on an endpoint',
-    text: 'It writes tests, checks them against the contract, runs them and labels every failure.',
+    title: 'Run the agent',
+    text: 'On one endpoint or the whole API. It writes tests for every rule in the contract, runs them and labels each failure.',
   },
 ];
 
 export default function OverviewPage() {
-  const { project, specs, endpoints, documents, runs, loading } = useWorkspace();
+  const { project, specs, endpoints, runs, loading } = useWorkspace();
   if (!project || loading) return <PageSkeleton />;
   const slug = project.slug;
 
   const completed = runs.filter((r) => r.status === 'completed');
   const avgPassRate = completed.length ? Math.round(completed.reduce((a, r) => a + (r.pass_rate_pct || 0), 0) / completed.length) : null;
+  // The widest completed run says the most about the API; the newest one wins a tie.
+  const widest = completed
+    .filter((r) => r.summary_metrics?.coverage)
+    .reduce<(typeof completed)[number] | null>((best, r) => (!best || r.summary_metrics.coverage!.total > best.summary_metrics.coverage!.total ? r : best), null);
+  const coverage = widest?.summary_metrics.coverage;
   const failing = completed.reduce((a, r) => a + r.failed_tests + r.error_tests, 0);
 
   return (
@@ -60,9 +65,12 @@ export default function OverviewPage() {
           </div>
         </div>
         <div className="stat">
-          <div className="stat-label">Knowledge documents</div>
-          <div className="stat-value">{documents.length}</div>
-          <div className="stat-meta">Rules and bug reports</div>
+          <div className="stat-label">Contract coverage</div>
+          <div className="stat-value">
+            {coverage ? coverage.percent : '–'}
+            {coverage && <small>%</small>}
+          </div>
+          <div className="stat-meta">{widest ? `${coverage!.tested} of ${coverage!.total} rules, ${runLabel(widest)}` : 'Run the agent to measure it'}</div>
         </div>
         <div className="stat">
           <div className="stat-label">Runs</div>
@@ -127,7 +135,7 @@ export default function OverviewPage() {
           </h2>
         </div>
         {runs.length === 0 ? (
-          <div className="empty">No runs yet. Run the agent on an endpoint and its results appear here</div>
+          <div className="empty">No runs yet. Run the agent and its results appear here</div>
         ) : (
           <ul className="list">
             {runs.slice(0, 5).map((r) => (
@@ -135,9 +143,10 @@ export default function OverviewPage() {
                 <Link to={paths.run(slug, r.run_uuid)} className="list-row clickable">
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span className="mono" style={{ fontSize: '13px', color: 'var(--text-primary)' }}>
-                      {r.run_uuid}
+                      {runLabel(r)}
                     </span>
                     <span className="muted" style={{ display: 'block', fontSize: '12px', marginTop: '4px' }}>
+                      {r.summary_metrics?.scope && <span className="mono">{r.run_uuid} · </span>}
                       {r.total_tests} tests · {r.passed_tests} passed · {r.failed_tests + r.error_tests} failing
                       {r.status !== 'completed' ? ` · ${r.status}` : ''}
                     </span>

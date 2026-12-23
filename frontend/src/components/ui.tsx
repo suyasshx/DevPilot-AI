@@ -76,12 +76,24 @@ export const RunCells: React.FC<{ run: Pick<TestRun, 'passed_tests' | 'failed_te
   ];
   return (
     <span className="cells" aria-label={`${run.passed_tests} passed, ${run.failed_tests} failed, ${run.error_tests} errors`}>
-      {cells.slice(0, 40).map((tone, i) => (
+      {sampleCells(cells, 30).map((tone, i) => (
         <span key={i} className={`cell ${tone === 'neutral' ? '' : tone}`} />
       ))}
     </span>
   );
 };
+
+/** At most `max` cells, keeping every kind of outcome visible: one failure in 200 tests still shows. */
+export function sampleCells(cells: Tone[], max: number): Tone[] {
+  if (cells.length <= max) return cells;
+  const order: Tone[] = ['pass', 'fail', 'warn', 'neutral'];
+  const share = order.map((t) => cells.filter((c) => c === t).length).map((n) => (n ? Math.max(1, Math.floor((n / cells.length) * max)) : 0));
+  share[share.indexOf(Math.max(...share))] += max - share.reduce((a, b) => a + b, 0);
+  return order.flatMap((t, i) => Array<Tone>(share[i]).fill(t));
+}
+
+/** What a run tested: "POST /orders", "10 endpoints", or its ID for older runs. */
+export const runLabel = (r: Pick<TestRun, 'run_uuid' | 'summary_metrics'>) => r.summary_metrics?.scope?.label || r.run_uuid;
 
 export function formatMs(ms: number | undefined | null): string {
   return `${(ms ?? 0).toFixed(1)} ms`;

@@ -3,6 +3,7 @@ Tests for the public demo mode: throwaway accounts, showcase seeding, cleanup an
 """
 
 import asyncio
+import time
 from datetime import timedelta
 
 import pytest
@@ -58,6 +59,26 @@ def test_demo_account_gets_private_showcase(client: TestClient, demo_on: None) -
     second = _start_demo(client)
     h2 = {"Authorization": f"Bearer {second['access_token']}"}
     assert client.get(f"{API}/projects/{pid}", headers=h2).status_code == 404
+
+
+def test_whole_api_run_starts_in_the_background(client: TestClient, demo_on: None, hotel, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _token() -> str:
+        return "any"
+
+    monkeypatch.setattr(demo_service, "demo_target_token", _token)
+    monkeypatch.setattr(settings, "DEMO_TARGET_BASE_URL", hotel.url)  # any reachable API will do
+    demo = _start_demo(client)
+    h = {"Authorization": f"Bearer {demo['access_token']}"}
+    pid = client.get(f"{API}/projects", headers=h).json()[0]["id"]
+    for _ in range(200):
+        runs = client.get(f"{API}/projects/{pid}/runs", headers=h).json()["items"]
+        if all(r["status"] == "completed" for r in runs):
+            break
+        time.sleep(0.05)
+    assert [r["summary_metrics"]["scope"]["label"] for r in runs] == ["10 endpoints", "POST /orders", "GET /products"]
+    assert [r["status"] for r in runs] == ["completed"] * 3
+    skipped = client.get(f"{API}/projects/{pid}/runs/{runs[0]['id']}", headers=h).json()["summary_metrics"]["skipped_endpoints"]
+    assert {e["path"] for e in skipped} == {"/admin/defects", "/admin/defects/toggle", "/admin/reset"}
 
 
 def test_demo_accounts_are_locked_down(client: TestClient, demo_on: None) -> None:

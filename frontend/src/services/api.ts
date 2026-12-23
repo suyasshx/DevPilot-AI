@@ -5,8 +5,10 @@ import {
   KnowledgeDocument,
   TestRun,
   TestResult,
-  WorkflowLaunchPayload,
+  RunStartPayload,
+  StartedRun,
 } from '../types/api';
+import { StreamEvent, readEvents } from '../lib/sse';
 import { REPLAY, replayFetch } from './replay';
 
 const BASE_URL = '/api/v1';
@@ -288,18 +290,60 @@ export const api = {
     return Array.isArray(data?.results) ? data.results : [];
   },
 
-  // Autonomous QA Workflow
-  async launchWorkflow(projectId: string, payload: WorkflowLaunchPayload): Promise<any> {
-    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/workflows/run`, {
+  // Runs. They continue on the server whether or not anyone is watching.
+  async startRun(projectId: string, payload: RunStartPayload): Promise<StartedRun> {
+    return this.postRun(projectId, '', payload, 'The run could not be started');
+  },
+
+  /** Repeats a run's tests. Credentials aren't stored, so runs that used one need it again. */
+  async startRerun(projectId: string, runId: string, credential?: string): Promise<StartedRun> {
+    const body = { failed_only: false, auth_token_override: credential || undefined };
+    return this.postRun(projectId, `/${encodeURIComponent(runId)}/rerun/start`, body, 'The rerun could not be started');
+  },
+
+  async cancelRun(projectId: string, runId: string): Promise<StartedRun> {
+    return this.postRun(projectId, `/${encodeURIComponent(runId)}/cancel`, {}, 'The run could not be stopped');
+  },
+
+  async postRun(projectId: string, path: string, body: unknown, fallback: string): Promise<StartedRun> {
+    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(body),
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || 'Workflow execution failed');
-    }
+    if (!res.ok) throw new Error(await errorMessage(res, fallback));
     return res.json();
+  },
+
+  /**
+   * Passes on a run's events as they happen and resolves with its final status. If the stream
+   * drops (a proxy, a sleeping laptop), it falls back to asking for the status.
+   */
+  async followRun(projectId: string, runId: string, onEvent: (e: StreamEvent) => void, signal: AbortSignal): Promise<string> {
+    const base = `${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}`;
+    let final = '';
+    try {
+      const res = await authFetch(`${base}/stream`, { signal });
+      if (res.ok) {
+        await readEvents(res, (e) => {
+          if (signal.aborted) return;
+          if (['completed', 'failed', 'cancelled'].includes(e.type)) final = e.type;
+          onEvent(e);
+        });
+      }
+    } catch (err) {
+      if (signal.aborted) throw err;
+    }
+    while (!final && !signal.aborted) {
+      const { status } = await this.getRunDetail(projectId, runId);
+      if (['completed', 'failed', 'cancelled'].includes(status)) {
+        final = status;
+        onEvent({ type: status, data: {} });
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+    return final;
   },
 
   // Test Runs
@@ -317,26 +361,18 @@ export const api = {
     return res.json();
   },
 
-  async getRunResults(projectId: string, runId: string, status?: string, taxonomy?: string): Promise<{ total: number; items: TestResult[] }> {
-    const params = new URLSearchParams();
-    if (status) params.append('status', status);
-    if (taxonomy) params.append('failure_category', taxonomy);
-    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/results?${params.toString()}`);
-    if (!res.ok) throw new Error('Failed to fetch test results');
-    return res.json();
-  },
-
-  async rerunRun(projectId: string, runId: string, failedOnly: boolean = false, targetBaseUrl?: string): Promise<TestRun> {
-    const res = await authFetch(`${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/rerun`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ failed_only: failedOnly, target_base_url: targetBaseUrl }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || 'Rerun execution failed');
+  /** Every result of a run: whole-API runs have more than fit in one page. */
+  async getRunResults(projectId: string, runId: string): Promise<TestResult[]> {
+    const items: TestResult[] = [];
+    for (;;) {
+      const res = await authFetch(
+        `${BASE_URL}/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/results?limit=200&skip=${items.length}`,
+      );
+      if (!res.ok) throw new Error('Failed to fetch test results');
+      const page: { total: number; items: TestResult[] } = await res.json();
+      items.push(...page.items);
+      if (items.length >= page.total || page.items.length === 0) return items;
     }
-    return res.json();
   },
 
   // Standalone HTML reports. Browser links can't carry the Authorization header, so we

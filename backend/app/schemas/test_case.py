@@ -3,12 +3,12 @@ DevPilot AI - Test Case Pydantic Schemas.
 Defines structured data contracts for AI-generated test cases, validation results, and review requests.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 from datetime import datetime
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from .validators import reject_control_chars
 
-_TEST_CATEGORIES = {"positive", "negative", "boundary", "security", "regression"}
+TestCategory = Literal["positive", "negative", "boundary", "security", "regression"]
 
 
 class GeneratedTestCaseItem(BaseModel):
@@ -28,7 +28,7 @@ class GeneratedTestCaseItem(BaseModel):
     request_headers: Dict[str, str] = Field(default_factory=dict)
     path_params: Dict[str, Any] = Field(default_factory=dict)
     query_params: Dict[str, Any] = Field(default_factory=dict)
-    request_body: Dict[str, Any] = Field(default_factory=dict)
+    request_body: Union[Dict[str, Any], List[Any]] = Field(default_factory=dict)
     expected_status: int = Field(..., description="Expected HTTP status code grounded in contract")
     expected_response_checks: Dict[str, Any] = Field(
         default_factory=dict,
@@ -52,7 +52,7 @@ class TestGenerationRequest(BaseModel):
         max_length=2000,
         description="Natural language objective for the test generation session",
     )
-    categories: List[str] = Field(
+    categories: List[TestCategory] = Field(
         default=["positive", "negative", "boundary", "security", "regression"],
         min_length=1,
         max_length=5,
@@ -67,10 +67,7 @@ class TestGenerationRequest(BaseModel):
 
     @field_validator("categories")
     @classmethod
-    def _check_categories(cls, v: List[str]) -> List[str]:
-        unknown = set(v) - _TEST_CATEGORIES
-        if unknown:
-            raise ValueError(f"Unknown categories: {sorted(unknown)}")
+    def _unique_categories(cls, v: List[str]) -> List[str]:
         return list(dict.fromkeys(v))
 
 
@@ -87,7 +84,7 @@ class TestCaseResponse(BaseModel):
     request_headers: Dict[str, str] = Field(default_factory=dict)
     path_params: Dict[str, Any] = Field(default_factory=dict)
     query_params: Dict[str, Any] = Field(default_factory=dict)
-    request_body: Dict[str, Any] = Field(default_factory=dict)
+    request_body: Any = Field(default_factory=dict)
     expected_status: int
     expected_response_checks: Dict[str, Any] = Field(default_factory=dict)
     source_references: List[str] = Field(default_factory=list)

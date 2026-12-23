@@ -151,7 +151,7 @@ def test_missing_required_property_in_positive_body_fails(sample_orders_endpoint
 
     outcome = validator.validate_test_case(tc, sample_orders_endpoint)
     assert outcome.is_valid is False
-    assert any("missing required schema property 'customer_id'" in err for err in outcome.errors)
+    assert any("missing required field 'customer_id'" in err for err in outcome.errors)
 
 
 def test_body_type_mismatch_fails_in_positive_test(sample_orders_endpoint: ApiEndpoint) -> None:
@@ -167,7 +167,7 @@ def test_body_type_mismatch_fails_in_positive_test(sample_orders_endpoint: ApiEn
 
     outcome = validator.validate_test_case(tc, sample_orders_endpoint)
     assert outcome.is_valid is False
-    assert any("Property 'items' expected array type" in err for err in outcome.errors)
+    assert any("body.items: expected array" in err for err in outcome.errors)
 
 
 def test_security_ssrf_disallowed_header_fails(sample_orders_endpoint: ApiEndpoint) -> None:

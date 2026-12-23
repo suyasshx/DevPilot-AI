@@ -10,10 +10,11 @@ from typing import AsyncGenerator, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ...db.session import get_db
+from ...db.session import get_db, get_session_factory
 from ...models.execution import ExecutionLog
+from ...schemas.errors import errors
 from ...schemas.execution import (
     PaginatedTestRunsResponse,
     TestRunDetailResponse,
@@ -21,7 +22,11 @@ from ...schemas.execution import (
     TestResultResponse,
     TestRunRerunRequest,
 )
+from ...schemas.workflow import RunStartedResponse, RunStartRequest
 from ...services.execution_service import ExecutionService
+from ...services.run_manager import TooManyRuns, run_manager
+from ...services.spec_service import spec_service
+from ...services.workflow_service import create_run, execute_run
 from ...services.telemetry_broadcaster import telemetry_broadcaster
 from ...services.demo_service import demo_target_token_for_url
 from ..dependencies import get_project_or_404
@@ -33,10 +38,11 @@ router = APIRouter(
     prefix="/projects/{project_id}/runs",
     tags=["Test Execution & Telemetry"],
     dependencies=[Depends(get_project_or_404)],
+    responses=errors(404),
 )
 
 
-_TERMINAL_RUN_STATUSES = {"completed", "failed"}
+_TERMINAL_RUN_STATUSES = {"completed", "failed", "cancelled"}
 _MAX_REPLAY_LOG_LINES = 2000
 _MAX_LIVE_STREAM_SECONDS = 30 * 60
 
@@ -48,7 +54,7 @@ def _sse(event_type: str, data: dict) -> str:
 async def _replay_finished_run(run_uuid: str, run_status: str, messages: list) -> AsyncGenerator[str, None]:
     for message in messages:
         yield _sse("log", {"message": message})
-    yield _sse("completed" if run_status == "completed" else "failed", {"run_uuid": run_uuid, "status": run_status})
+    yield _sse(run_status, {"run_uuid": run_uuid, "status": run_status})
 
 
 async def _get_run_or_404(db: AsyncSession, project_id: str, run_id: str):
@@ -80,6 +86,59 @@ async def list_test_runs(
         limit=limit,
         status_filter=status,
     )
+
+
+@router.post(
+    "",
+    response_model=RunStartedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Start a run over some endpoints or the whole API",
+    responses=errors(400, 429),
+)
+async def start_run(
+    project_id: str,
+    request: RunStartRequest,
+    db: AsyncSession = Depends(get_db),
+    factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+) -> RunStartedResponse:
+    """Start testing in the background and return at once. Follow the run at `/runs/{id}/stream`."""
+    endpoints = await spec_service.list_endpoints(db, project_id)
+    if request.endpoint_ids is not None:
+        wanted = set(request.endpoint_ids)
+        endpoints = [e for e in endpoints if e.id in wanted]
+        if len(endpoints) != len(wanted):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Endpoint not found.")
+    if not endpoints:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Upload an API contract first.")
+    await _require_capacity(db, project_id)
+
+    credential = await demo_target_token_for_url(request.target_base_url, request.auth_token_override)
+    run = await create_run(db, project_id, endpoints, request.target_base_url)
+    run_manager.start(factory, run.id, lambda session, stored, emit: execute_run(
+        session, stored, endpoints, request, credential, emit))
+    return RunStartedResponse(id=run.id, run_uuid=run.run_uuid, status=run.status, endpoints=len(endpoints))
+
+
+async def _require_capacity(db: AsyncSession, project_id: str) -> None:
+    try:
+        await run_manager.check_capacity(db, project_id)
+    except TooManyRuns as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+
+
+@router.post(
+    "/{run_id}/cancel",
+    response_model=RunStartedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Stop a run in progress",
+    responses=errors(409),
+)
+async def cancel_run(project_id: str, run_id: str, db: AsyncSession = Depends(get_db)) -> RunStartedResponse:
+    """Stop a queued or running run. Results that were already stored are kept."""
+    run = await _get_run_or_404(db, project_id, run_id)
+    if run.status in _TERMINAL_RUN_STATUSES or not run_manager.cancel(run.id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This run is not in progress.")
+    return RunStartedResponse(id=run.id, run_uuid=run.run_uuid, status="cancelled", endpoints=0)
 
 
 @router.get(
@@ -158,6 +217,7 @@ async def get_test_result(
     response_model=TestRunDetailResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Execute regression rerun for a test run",
+    responses=errors(400),
 )
 async def rerun_test_run(
     project_id: str,
@@ -170,13 +230,7 @@ async def rerun_test_run(
     When failed_only is True, selectively re-executes tests that failed or produced errors,
     producing a new tracked TestRun with parent lineage.
     """
-    # Demo mode: reruns against the bundled sample API sign in automatically, like first runs.
-    source_run = await _get_run_or_404(db, project_id, run_id)
-    demo_token = await demo_target_token_for_url(
-        request.target_base_url or source_run.target_base_url, request.auth_token_override
-    )
-    if demo_token:
-        request = request.model_copy(update={"auth_token_override": demo_token})
+    request = await _with_demo_token(db, project_id, run_id, request)
     try:
         new_run = await ExecutionService.rerun_run(
             db=db,
@@ -196,6 +250,40 @@ async def rerun_test_run(
     # Return detail of the newly created rerun
     rerun_detail = await ExecutionService.get_run_detail(db=db, project_id=project_id, run_identifier=new_run.id)
     return rerun_detail
+
+
+async def _with_demo_token(db: AsyncSession, project_id: str, run_id: str, request: TestRunRerunRequest) -> TestRunRerunRequest:
+    """Demo mode: reruns against the bundled sample API sign in automatically, like first runs."""
+    source = await _get_run_or_404(db, project_id, run_id)
+    token = await demo_target_token_for_url(request.target_base_url or source.target_base_url, request.auth_token_override)
+    return request.model_copy(update={"auth_token_override": token}) if token else request
+
+
+@router.post(
+    "/{run_id}/rerun/start",
+    response_model=RunStartedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Rerun a test run in the background",
+    responses=errors(400, 429),
+)
+async def start_rerun(
+    project_id: str,
+    run_id: str,
+    request: TestRunRerunRequest,
+    db: AsyncSession = Depends(get_db),
+    factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+) -> RunStartedResponse:
+    """Like `/rerun`, but returns at once. Follow the new run at `/runs/{id}/stream`."""
+    request = await _with_demo_token(db, project_id, run_id, request)
+    await _require_capacity(db, project_id)
+    try:
+        run = await ExecutionService.prepare_rerun(db, project_id, run_id, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    run_manager.start(factory, run.id, lambda session, stored, emit: ExecutionService.execute_rerun(
+        session, stored, request, emit))
+    return RunStartedResponse(id=run.id, run_uuid=run.run_uuid, status=run.status,
+                              endpoints=len(run.summary_metrics["scope"]["endpoints"]))
 
 
 @router.get(
@@ -230,6 +318,8 @@ async def stream_run_telemetry(
             run_id=run_detail.id, max_duration_seconds=_MAX_LIVE_STREAM_SECONDS
         )
 
+    # A stream can stay open for minutes: give the database connection back first.
+    await db.commit()
     return StreamingResponse(
         stream_generator,
         media_type="text/event-stream",

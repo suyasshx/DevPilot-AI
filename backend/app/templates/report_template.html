@@ -93,6 +93,18 @@
     .cell.warn { background: var(--caution); }
 
     .share-bar { display: flex; height: 8px; gap: 2px; border-radius: 4px; overflow: hidden; background: var(--bg-raised); }
+    .rules-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--bg-raised); }
+    .rules-bar .ok { background: var(--positive); }
+    .rules-bar .bad { background: var(--negative); }
+    .coverage details + details { border-top: 1px solid var(--border); }
+    .coverage summary { display: grid; grid-template-columns: minmax(0, 1fr) 120px 240px; gap: 16px; align-items: center; padding: 14px 20px; font-size: 13px; cursor: pointer; }
+    .coverage summary::-webkit-details-marker { display: none; }
+    .coverage summary > :last-child { text-align: right; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+    .coverage summary b { font-weight: 500; color: var(--negative-ink); }
+    .coverage ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px 24px; padding: 4px 20px 20px; font-size: 13px; }
+    .coverage li .status { align-items: baseline; white-space: normal; overflow-wrap: anywhere; }
+    .coverage li small { display: block; padding-left: 12px; font-size: 12px; color: var(--text-muted); }
+    @media (max-width: 720px) { .coverage summary { grid-template-columns: minmax(0, 1fr); gap: 8px; } .coverage summary > :last-child { text-align: left; } }
     .legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; font-size: 13px; color: var(--text-secondary); }
     .legend span { display: inline-flex; align-items: center; gap: 8px; }
     .legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
@@ -190,7 +202,7 @@
     <section class="card" aria-label="Run details">
       <dl class="meta">
         <div><dt>Project</dt><dd>{{ project.name }}</dd></div>
-        <div><dt>Run</dt><dd class="mono">{{ run.run_uuid }}</dd></div>
+        <div><dt>Tested</dt><dd class="mono">{{ scope or run.run_uuid }}</dd></div>
         <div><dt>Target</dt><dd class="mono">{{ run.target_base_url }}</dd></div>
         <div><dt>Started</dt><dd class="mono">{{ started_at_str }}</dd></div>
         <div><dt>Duration</dt><dd class="mono">{{ duration_str }}</dd></div>
@@ -220,10 +232,17 @@
           <div class="value">{{ contract_compliance_rate }}<small>%</small></div>
           <div class="sub">Responses with no contract violation</div>
         </div>
+        {% if coverage %}
+        <div>
+          <div class="label">Contract coverage</div>
+          <div class="value">{{ coverage.percent }}<small>%</small></div>
+          <div class="sub">{{ coverage.tested }} of {{ coverage.total }} rules tested</div>
+        </div>
+        {% endif %}
         <div>
           <div class="label">Structural validity</div>
           <div class="value">{{ structural_validity_rate }}<small>%</small></div>
-          <div class="sub">Tests that passed schema validation</div>
+          <div class="sub">Written tests that match the contract</div>
         </div>
       </div>
 
@@ -251,6 +270,25 @@
         </div>
       </div>
     </section>
+
+    {% if coverage and coverage.endpoints %}
+    <section class="card card-flush coverage" aria-label="Contract coverage">
+      {% for e in coverage.endpoints %}
+      <details>
+        <summary>
+          <span><span class="method">{{ e.method }}</span> <span class="path">{{ e.path }}</span></span>
+          <span class="rules-bar" aria-hidden="true"><span class="ok" style="width: {{ 100 * (e.tested - e.broken) / (e.total or 1) }}%"></span><span class="bad" style="width: {{ 100 * e.broken / (e.total or 1) }}%"></span></span>
+          <span>{{ e.tested }} of {{ e.total }} rules tested{% if e.broken %}<b>, {{ e.broken }} broken</b>{% endif %}</span>
+        </summary>
+        <ul>
+          {% for r in e.rules %}
+          <li><span class="status {{ {'tested': 'pass', 'broken': 'fail'}.get(r.state, '') }}">{{ r.label }}</span>{% if r.reason %}<small>Not tested: {{ r.reason }}</small>{% endif %}{% if r.state == 'broken' %}<small>Broken</small>{% endif %}</li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endfor %}
+    </section>
+    {% endif %}
 
     <section class="card card-flush" aria-label="Test results">
       <div class="toolbar">

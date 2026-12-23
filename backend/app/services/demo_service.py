@@ -22,7 +22,7 @@ from typing import List, Optional, Tuple
 
 import httpx
 from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..core.config import settings
 from ..core.urls import is_within_target
@@ -35,9 +35,10 @@ from ..models.spec import ApiEndpoint, ApiSpecification
 from ..models.test_case import TestCase
 from ..models.user import User, UserActionToken
 from ..rag.retriever import rag_retriever
-from ..schemas.workflow import WorkflowExecutionRequest
+from ..schemas.workflow import WorkflowExecutionRequest, WorkflowOptions
+from .run_manager import TooManyRuns, run_manager
 from .spec_service import spec_service
-from .workflow_service import WorkflowExecutionError, execute_workflow
+from .workflow_service import WorkflowExecutionError, create_run, execute_run, execute_workflow
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +47,11 @@ SHOWCASE_PROJECT_DESCRIPTION = (
     "A sample e-commerce API with 4 planted bugs. Open Runs to see what the agent found, "
     "or run it yourself on any endpoint."
 )
-# Endpoints run when the account is created; together they surface all planted defects.
+# Runs that are finished before the visitor arrives. A run over the whole API follows in the
+# background, so the demo opens quickly and there is something live to watch.
 SHOWCASE_RUNS: List[Tuple[str, str, str]] = [
-    ("POST", "/orders", "Validate order creation: business rules, boundaries and authentication."),
     ("GET", "/products", "Verify the product catalog matches its documented response schema."),
-    ("GET", "/users/{user_id}", "Check profile lookups, including unknown users and access control."),
+    ("POST", "/orders", "Validate order creation: business rules, boundaries and authentication."),
 ]
 
 
@@ -280,3 +281,23 @@ async def seed_showcase_project(db: AsyncSession, user: User) -> Project:
         except WorkflowExecutionError:
             logger.warning("Showcase run for %s %s failed", method, path)
     return project
+
+
+async def start_showcase_run(db: AsyncSession, factory: async_sessionmaker[AsyncSession], user: User) -> None:
+    """Test the whole sample API in the background. The demo works without it, so problems are only logged."""
+    try:
+        project = (await db.execute(select(Project).where(Project.owner_id == user.id))).scalars().first()
+        token = await demo_target_token()
+        if project is None or token is None:
+            return
+        await run_manager.check_capacity(db, project.id)
+        endpoints = await spec_service.list_endpoints(db, project.id)
+        options = WorkflowOptions(
+            target_base_url=settings.DEMO_TARGET_BASE_URL, testing_objective="Test every endpoint against the contract.")
+        run = await create_run(db, project.id, endpoints, options.target_base_url)
+        run_manager.start(factory, run.id, lambda session, stored, emit: execute_run(
+            session, stored, endpoints, options, token, emit))
+    except TooManyRuns:
+        logger.info("Skipped the background showcase run: the server is busy")
+    except Exception:
+        logger.exception("Could not start the background showcase run")

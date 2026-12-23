@@ -10,6 +10,7 @@ from sqlalchemy import select, and_
 
 from ...db.session import get_db
 from ...models.test_case import TestCase
+from ...schemas.errors import errors
 from ...schemas.test_case import (
     TestGenerationRequest,
     GenerationSessionResponse,
@@ -26,11 +27,13 @@ router = APIRouter(
     prefix="/projects/{project_id}",
     tags=["Test Generation & Test Cases"],
     dependencies=[Depends(get_project_or_404)],
+    responses=errors(404),
 )
 
 
 @router.post(
     "/generation/generate",
+    responses=errors(400),
     response_model=GenerationSessionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Generate declarative test cases for an endpoint using contract RAG",

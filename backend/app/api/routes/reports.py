@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ...schemas.errors import errors
 from ...core.security import (
     REPORT_LINK_TTL_MINUTES,
     InvalidTokenError,
@@ -88,7 +89,8 @@ def _html_response(html: str, disposition: str) -> HTMLResponse:
     )
 
 
-@router.post("/report-link", summary="Create a short-lived link to view or download a run report")
+@router.post("/report-link", summary="Create a short-lived link to view or download a run report",
+             responses=errors(401, 404))
 async def create_report_link(
     project_id: str,
     run_id: str,
@@ -110,7 +112,8 @@ async def create_report_link(
     }
 
 
-@router.get("/report.html", response_class=HTMLResponse, summary="View the standalone HTML report")
+@router.get("/report.html", response_class=HTMLResponse, summary="View the standalone HTML report",
+            responses=errors(401, 404))
 async def view_report(
     project_id: str,
     run_id: str,
@@ -123,7 +126,8 @@ async def view_report(
     return _html_response(html, f'inline; filename="report-{db_run_id}.html"')
 
 
-@router.get("/report/download", response_class=HTMLResponse, summary="Download the standalone HTML report")
+@router.get("/report/download", response_class=HTMLResponse, summary="Download the standalone HTML report",
+            responses=errors(401, 404))
 async def download_report(
     project_id: str,
     run_id: str,

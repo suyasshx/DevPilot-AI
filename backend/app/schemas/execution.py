@@ -47,7 +47,12 @@ class TestResultResponse(BaseModel):
     test_case_id: str
     test_id_code: Optional[str] = None
     test_name: Optional[str] = None
+    description: Optional[str] = None
     category: Optional[str] = None
+    method: Optional[str] = None
+    path: Optional[str] = None
+    source: Optional[str] = Field(default=None, description="What wrote the test: a model name, or contract-coverage")
+    requires_review: bool = False
     status: str
     failure_category: str
     request_sent_sanitized: Dict[str, Any] = Field(default_factory=dict)
@@ -106,6 +111,7 @@ class TestRunRerunRequest(BaseModel):
         default=None,
         max_length=2048,
         description="Optional target base URL override for the rerun session.",
+        json_schema_extra={"format": "uri"},
     )
     auth_token_override: Optional[str] = Field(
         default=None,

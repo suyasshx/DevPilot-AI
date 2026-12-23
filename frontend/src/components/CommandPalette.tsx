@@ -5,6 +5,7 @@ import { Dialog } from './Overlay';
 import { useWorkspace } from '../state/workspace';
 import { useTheme } from '../lib/theme';
 import { paths } from '../lib/paths';
+import { runLabel } from './ui';
 
 export interface PaletteItem {
   id: string;
@@ -69,6 +70,19 @@ export const CommandPalette: React.FC<Props> = ({ onClose, onShowShortcuts, onSi
       { id: 'p-knowledge', group: 'Go to', label: 'Knowledge', hint: 'G K', icon: icon(BookOpen), perform: go(paths.knowledge(slug)) },
       { id: 'p-run', group: 'Go to', label: 'Run agent', hint: 'G A', icon: icon(Play), perform: go(paths.runAgent(slug)) },
       { id: 'p-runs', group: 'Go to', label: 'Runs', hint: 'G R', icon: icon(ListChecks), perform: go(paths.runs(slug)) },
+      ...(endpoints.length > 1
+        ? [
+            {
+              id: 'e-all',
+              group: 'Run the agent on',
+              label: 'The whole API',
+              keywords: 'all endpoints test everything',
+              hint: `${endpoints.length} endpoints`,
+              icon: icon(Play),
+              perform: go(paths.runWholeApi(slug)),
+            },
+          ]
+        : []),
       ...endpoints.map((ep) => ({
         id: `e-${ep.id}`,
         group: 'Run the agent on',
@@ -80,7 +94,7 @@ export const CommandPalette: React.FC<Props> = ({ onClose, onShowShortcuts, onSi
       ...runs.slice(0, 20).map((r) => ({
         id: `r-${r.id}`,
         group: 'Open run',
-        label: r.run_uuid,
+        label: r.summary_metrics?.scope ? `${runLabel(r)} · ${r.run_uuid}` : r.run_uuid,
         keywords: `${r.pass_rate_pct}% passed ${r.failed_tests + r.error_tests} failing`,
         hint: `${r.pass_rate_pct}%`,
         icon: icon(ArrowRight),

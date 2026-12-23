@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...db.session import get_db
+from ...schemas.errors import errors
 from ...schemas.workflow import WorkflowExecutionRequest, WorkflowExecutionResponse
 from ...services.demo_service import demo_target_token_for
-from ...services.workflow_service import WorkflowExecutionError, execute_workflow
+from ...services.workflow_service import TargetRefused, WorkflowExecutionError, execute_workflow
 from ..dependencies import get_endpoint_in_project, get_project_or_404
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,7 @@ router = APIRouter(
     prefix="/projects/{project_id}",
     tags=["Autonomous QA Workflow"],
     dependencies=[Depends(get_project_or_404)],
+    responses=errors(404),
 )
 
 
@@ -29,6 +31,7 @@ router = APIRouter(
     response_model=WorkflowExecutionResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Execute multi-step LangGraph autonomous QA workflow",
+    responses=errors(400),
 )
 async def run_workflow(
     project_id: str,
@@ -53,6 +56,8 @@ async def run_workflow(
             request=request,
             auth_token_override=await demo_target_token_for(request),
         )
+    except TargetRefused as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except WorkflowExecutionError:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

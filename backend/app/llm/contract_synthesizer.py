@@ -20,8 +20,11 @@ target API rather than at the generator.
 
 import json
 import re
-import uuid
 from typing import Any, Dict, List, Optional, Tuple
+
+from ..core.placeholders import UNIQUE, UNIQUE_2
+from ..validation.coverage import request_violations, resolve, unsupported_body
+from ..validation.patterns import pattern_sample
 
 _CONTRACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
 # Fields that count things (never below zero). Money-like names such as "amount" are left
@@ -29,6 +32,15 @@ _CONTRACT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
 _COUNT_LIKE = re.compile(r"(quantity|qty|count|units)", re.IGNORECASE)
 _LOGIN_LIKE = re.compile(r"(login|signin|sign-in|token)", re.IGNORECASE)
 NO_AUTH_HEADER = {"Authorization": ""}  # empty value: the executor won't inject a token
+
+_FORMAT_SAMPLES = {
+    "uuid": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "date": "2030-01-15",
+    "date-time": "2030-01-15T10:00:00Z",
+    "ipv4": "192.0.2.10",
+    "ipv6": "2001:db8::1",
+    "uri": "https://example.com/resource",
+}
 
 # Specs are user-uploaded, so synthesized values are bounded no matter what the schema says.
 MAX_STRING_LENGTH = 256
@@ -54,15 +66,7 @@ def extract_contract(prompt: str) -> Optional[Dict[str, Any]]:
 # Value synthesis from JSON Schema
 # ---------------------------------------------------------------------------
 
-def _non_null(schema: Dict[str, Any]) -> Dict[str, Any]:
-    for key in ("anyOf", "oneOf"):
-        if key in schema:
-            for option in schema[key]:
-                if isinstance(option, dict) and option.get("type") != "null":
-                    merged = {k: v for k, v in schema.items() if k not in ("anyOf", "oneOf")}
-                    merged.update(option)
-                    return merged
-    return schema
+_non_null = resolve
 
 
 def _clamp_number(value: float, schema: Dict[str, Any]) -> float:
@@ -151,10 +155,12 @@ def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_m
 
     kind = schema.get("type")
     if kind == "string":
-        pattern = schema.get("pattern", "")
-        alternatives = re.fullmatch(r"\^\(([^()]+)\)\$", pattern)
-        if alternatives:
-            return alternatives.group(1).split("|")[0]
+        if schema.get("pattern"):
+            matching = pattern_sample(schema["pattern"])
+            if matching is not None:
+                return matching
+        if schema.get("format") in _FORMAT_SAMPLES:
+            return _FORMAT_SAMPLES[schema["format"]]
         if schema.get("format") == "email" or name.lower() == "email":
             return f"qa.{unique or 'user'}@example.com"
         if "password" in name.lower():
@@ -195,6 +201,8 @@ def _sample(schema: Dict[str, Any], name: str, unique: str, _depth: int, honor_m
             ps = _non_null(prop_schema)
             if prop in required or any(k in ps for k in ("examples", "example", "default")):
                 result[prop] = _sample(prop_schema, prop, unique, _depth + 1, honor_min_items, budget)
+        for prop in [n for n in required if isinstance(n, str) and n not in props][:MAX_OBJECT_PROPERTIES]:
+            result[prop] = "sample"  # required but never described: any value satisfies the contract
         return result
     return "sample"
 
@@ -210,7 +218,7 @@ def _uniquify(value: str, name: str, unique: str) -> str:
     if "@" in value:
         local, domain = value.split("@", 1)
         return f"{local}.{unique}@{domain}"
-    return f"{value}_{unique}"[:50]
+    return f"{value[:40]}_{unique}"
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +247,8 @@ def _validation_code(contract: Dict[str, Any]) -> int:
 
 def _body_schema(contract: Dict[str, Any]) -> Dict[str, Any]:
     body = contract.get("request_body_schema") or {}
+    if isinstance(body, dict) and body.get("_media_type"):
+        return {}
     if isinstance(body, dict) and "schema" in body and isinstance(body["schema"], dict):
         return body["schema"]
     return body if isinstance(body, dict) else {}
@@ -349,7 +359,7 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
     method = str(contract.get("method", "GET")).upper()
     path = str(contract.get("path", "/"))
     auth_required = bool(contract.get("auth_required"))
-    unique = uuid.uuid4().hex[:8]
+    unique = UNIQUE
 
     segments = [seg for seg in path.split("/") if seg and not seg.startswith("{")]
     tag = re.sub(r"[^A-Za-z0-9]", "", segments[-1] if segments else "ROOT").upper()[:8] or "ROOT"
@@ -428,6 +438,7 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
 
     # 4. Boundary: just outside documented limits
     boundaries: List[Tuple[str, Dict[str, Any]]] = []
+    from_guideline = set()  # limits the contract doesn't state itself
     for p in _params(contract, "query"):
         ps = _non_null(p.get("schema", {}))
         if "maximum" in ps:
@@ -455,11 +466,19 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
             except (KeyError, IndexError, TypeError):
                 continue
             boundaries.append((f"'{dotted}' below allowed range ({low}) is rejected", {"body": body}))
+            if "minimum" not in fs:
+                from_guideline.add(boundaries[-1][0])
     for name, override in boundaries[:3]:
-        add("boundary", name,
-            f"Sends a value just outside the documented range; the contract documents {validation_code}.",
-            validation_code, refs=["OpenAPI contract: field limits", "QA guideline: boundary testing rules"],
-            **override)
+        if name in from_guideline:
+            add("boundary", name,
+                "The contract sets no lower limit for this field. The QA guideline says a count can't be negative, "
+                f"and the contract answers invalid requests with {validation_code}.",
+                validation_code, refs=["QA guideline: boundary testing rules"], review=True, **override)
+        else:
+            add("boundary", name,
+                f"Sends a value just outside the documented range; the contract documents {validation_code}.",
+                validation_code, refs=["OpenAPI contract: field limits", "QA guideline: boundary testing rules"],
+                **override)
 
     # 5. Security: no credentials on a protected endpoint
     if auth_required:
@@ -481,7 +500,7 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
         add("regression", f"{name} ({', '.join(ids[:2])})", description, expected, refs=ids[:3], **kwargs)
     elif not is_login:
         # Fresh unique values so create-style endpoints don't hit a duplicate (409) from the positive test.
-        smoke_body = sample_value(body_schema, unique=uuid.uuid4().hex[:8]) if (is_write and body_schema) else {}
+        smoke_body = sample_value(body_schema, unique=UNIQUE_2) if (is_write and body_schema) else {}
         add("regression", f"Regression smoke: {method} {path} still honours its contract",
             "Repeats the happy path to catch contract drift between releases.",
             success_code, body=smoke_body, checks=schema_check,
@@ -491,6 +510,9 @@ def synthesize_test_cases(contract: Dict[str, Any], categories: List[str], rag_c
         # The contract demands a bigger payload than we will build, so a request we expect to
         # succeed can't be produced honestly. Drop those cases instead of reporting false failures.
         cases = [c for c in cases if c["expected_status"] != success_code]
+    # The same goes for bodies that aren't JSON, and for schemas no valid value was found for.
+    cases = [c for c in cases if c["expected_status"] != success_code
+             or not (unsupported_body(contract) or request_violations(contract, c))]
 
     # Only the requested categories, even if that leaves nothing (e.g. no security tests
     # apply to a public endpoint): never substitute a test the caller didn't ask for.

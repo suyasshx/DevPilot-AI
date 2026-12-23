@@ -4,7 +4,6 @@ Coordinates RAG context retrieval, prompt formatting, LLM generation,
 Pydantic parsing, self-repair retries, contract validation, and database persistence.
 """
 
-import json
 import logging
 from typing import List, Dict, Any, Optional, Set
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +20,7 @@ from ..schemas.test_case import (
 from ..rag.retriever import rag_retriever, RAGRetriever
 from ..llm.base import BaseLLMProvider
 from ..llm.factory import get_llm_provider
+from ..llm.parsing import parse_test_cases
 from ..llm.prompts import (
     PROMPT_VERSION,
     SYSTEM_PROMPT,
@@ -124,24 +124,9 @@ class TestGenerationService:
             last_raw_response = response.raw_text
 
             try:
-                # Parse JSON
-                # Handle possible markdown wrap in model output
-                clean_json = response.raw_text.strip()
-                if clean_json.startswith("```json"):
-                    clean_json = clean_json[7:]
-                if clean_json.startswith("```"):
-                    clean_json = clean_json[3:]
-                if clean_json.endswith("```"):
-                    clean_json = clean_json[:-3]
-                clean_json = clean_json.strip()
-
-                parsed_data = json.loads(clean_json)
-                if not isinstance(parsed_data, dict) or "test_cases" not in parsed_data:
-                    raise ValueError("JSON response must be an object containing a 'test_cases' list.")
-
-                raw_cases = parsed_data["test_cases"]
-                if not isinstance(raw_cases, list) or len(raw_cases) == 0:
-                    raise ValueError("'test_cases' list is empty or not a valid list.")
+                raw_cases = parse_test_cases(response.raw_text)
+                if not raw_cases:
+                    raise ValueError("'test_cases' list is empty.")
 
                 # Pydantic validation of each item
                 current_items: List[GeneratedTestCaseItem] = []
@@ -178,6 +163,7 @@ class TestGenerationService:
                         validation_errors=[str(err)],
                         endpoint_path=endpoint.path,
                         method=endpoint.method,
+                        original_prompt=user_prompt,
                     )
                     continue
                 else:

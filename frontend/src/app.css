@@ -957,3 +957,202 @@ a.cell:hover {
     padding: 0 8px;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Live runs                                                          */
+/* ------------------------------------------------------------------ */
+.live-endpoint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+.live-cells {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+.live-cells p {
+  font-size: 12px;
+}
+.check {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 10px;
+  align-items: start;
+  font-size: 14px;
+  cursor: pointer;
+}
+.check input {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.check .field-hint {
+  display: block;
+  margin-top: 2px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Run page                                                           */
+/* ------------------------------------------------------------------ */
+.run-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 20px;
+}
+.run-title h2 {
+  font-size: 15px;
+  font-weight: 500;
+}
+.run-title span {
+  font-size: 12px;
+}
+.run-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.figures .coverage-bar {
+  margin-top: 8px;
+}
+.view-switch {
+  align-self: flex-start;
+  margin-bottom: -8px;
+}
+.skipped {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.skipped summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.skipped ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  list-style: none;
+}
+.skipped li {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.test-about {
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ */
+/* Contract coverage                                                  */
+/* ------------------------------------------------------------------ */
+.coverage-bar {
+  display: flex;
+  height: 6px;
+  min-width: 96px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-raised);
+}
+.coverage {
+  list-style: none;
+}
+.coverage > li + li {
+  border-top: 1px solid var(--border);
+}
+.coverage-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 120px 172px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 14px 20px;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.coverage-row > svg {
+  color: var(--text-muted);
+}
+.coverage-row:hover {
+  background: var(--hover);
+}
+.coverage-row:focus-visible {
+  outline-offset: -2px;
+}
+.coverage-name {
+  overflow-wrap: anywhere;
+}
+.coverage-count {
+  color: var(--text-secondary);
+  text-align: right;
+}
+.coverage-count b {
+  color: var(--negative-ink);
+  font-weight: 500;
+}
+.coverage-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 20px 32px;
+  padding: 4px 20px 24px 48px;
+}
+.coverage-rules h3 {
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.coverage-rules ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+.coverage-rules .status {
+  align-items: baseline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.coverage-rules li {
+  font-size: 13px;
+}
+.coverage-rules li.untested .status {
+  color: var(--text-secondary);
+}
+.rule-note {
+  display: block;
+  padding-left: 14px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.rule-note.bad {
+  color: var(--negative-ink);
+}
+@media (max-width: 760px) {
+  .coverage-row {
+    grid-template-columns: 16px minmax(0, 1fr);
+    padding: 14px 16px;
+  }
+  .coverage-row .coverage-bar,
+  .coverage-row .coverage-count {
+    grid-column: 2;
+    text-align: left;
+  }
+  .coverage-rules {
+    padding: 4px 16px 20px 44px;
+  }
+}

@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ...core.config import settings
 from ...core.email import send_password_reset_email, send_verification_email
@@ -23,8 +23,9 @@ from ...core.security import (
     hash_password,
     verify_password,
 )
-from ...db.session import get_db
+from ...db.session import get_db, get_session_factory
 from ...models.user import User, UserActionToken
+from ...schemas.errors import errors
 from ...schemas.auth import (
     ChangePasswordRequest,
     MessageResponse,
@@ -36,7 +37,7 @@ from ...schemas.auth import (
     UserResponse,
     VerifyEmailRequest,
 )
-from ...services.demo_service import DemoCapacityError, create_demo_account
+from ...services.demo_service import create_demo_account, DemoCapacityError, start_showcase_run
 from ..dependencies import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -120,7 +121,7 @@ async def _consume_action_token(db: AsyncSession, token: str, purpose: str) -> U
     response_model=TokenResponse | MessageResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a user account",
-    responses={202: {"model": MessageResponse, "description": "Account created; email verification required"}},
+    responses={**errors(403, 409), 202: {"model": MessageResponse, "description": "Account created; email verification required"}},
 )
 async def register(
     payload: UserRegisterRequest,
@@ -174,7 +175,8 @@ async def register(
     return _token_response(user)
 
 
-@router.post("/login", response_model=TokenResponse, summary="Log in with email and password")
+@router.post("/login", response_model=TokenResponse, summary="Log in with email and password",
+             responses=errors(401, 403))
 async def login(payload: UserLoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     """Exchange valid credentials for a short-lived access token."""
     user = (await db.execute(select(User).where(User.email == payload.email))).scalar_one_or_none()
@@ -196,8 +198,12 @@ async def login(payload: UserLoginRequest, db: AsyncSession = Depends(get_db)) -
     return _token_response(user)
 
 
-@router.post("/demo", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, summary="Start a live demo session")
-async def start_demo(db: AsyncSession = Depends(get_db)) -> TokenResponse:
+@router.post("/demo", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, summary="Start a live demo session",
+             responses=errors(404))
+async def start_demo(
+    db: AsyncSession = Depends(get_db),
+    factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
+) -> TokenResponse:
     """Create a throwaway demo account with a showcase project (only when DEMO_MODE is on)."""
     if not settings.DEMO_MODE:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
@@ -209,6 +215,7 @@ async def start_demo(db: AsyncSession = Depends(get_db)) -> TokenResponse:
             detail="The demo is busy right now. Please try again in a few minutes.",
             headers={"Retry-After": "300"},
         )
+    await start_showcase_run(db, factory, user)
     # A demo session lasts as long as its account (deleted after DEMO_ACCOUNT_TTL_HOURS,
     # which also invalidates this token). There is no password to sign back in with.
     return _token_response(user, expires_minutes=settings.DEMO_ACCOUNT_TTL_HOURS * 60)
@@ -219,7 +226,7 @@ def _reject_demo(user: User) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not available for demo accounts.")
 
 
-@router.get("/me", response_model=UserResponse, summary="Get the logged-in user")
+@router.get("/me", response_model=UserResponse, summary="Get the logged-in user", responses=errors(401))
 async def me(current_user: User = Depends(get_current_user)) -> UserResponse:
     return UserResponse.model_validate(current_user)
 
@@ -228,7 +235,8 @@ async def me(current_user: User = Depends(get_current_user)) -> UserResponse:
 # Session management
 # ---------------------------------------------------------------------------
 
-@router.post("/change-password", response_model=TokenResponse, summary="Change password (signs out other sessions)")
+@router.post("/change-password", response_model=TokenResponse, summary="Change password (signs out other sessions)",
+             responses=errors(400, 401, 403))
 async def change_password(
     payload: ChangePasswordRequest,
     db: AsyncSession = Depends(get_db),
@@ -245,7 +253,8 @@ async def change_password(
     return _token_response(current_user)
 
 
-@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT, summary="Sign out of every session")
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT, summary="Sign out of every session",
+             responses=errors(401))
 async def logout_all(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -282,7 +291,8 @@ async def request_password_reset(
     return _RESET_REQUESTED
 
 
-@router.post("/password-reset/confirm", response_model=MessageResponse, summary="Set a new password from a reset link")
+@router.post("/password-reset/confirm", response_model=MessageResponse, summary="Set a new password from a reset link",
+             responses=errors(400))
 async def confirm_password_reset(
     payload: PasswordResetConfirmRequest,
     db: AsyncSession = Depends(get_db),
@@ -300,7 +310,8 @@ async def confirm_password_reset(
 # Email verification
 # ---------------------------------------------------------------------------
 
-@router.post("/verify-email/confirm", response_model=MessageResponse, summary="Confirm an email address")
+@router.post("/verify-email/confirm", response_model=MessageResponse, summary="Confirm an email address",
+             responses=errors(400))
 async def confirm_email(payload: VerifyEmailRequest, db: AsyncSession = Depends(get_db)) -> MessageResponse:
     user = await _consume_action_token(db, payload.token, PURPOSE_EMAIL_VERIFY)
     user.email_verified = True

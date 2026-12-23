@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from ...db.session import get_db
 from ...services.spec_service import spec_service
+from ...schemas.errors import errors
 from ...schemas.project import ProjectCreate, ProjectResponse
 from ...models.project import Project
 from ...models.user import User
@@ -56,6 +57,7 @@ async def list_projects(
     response_model=ProjectResponse,
     status_code=status.HTTP_200_OK,
     summary="Get project details",
+    responses=errors(404),
 )
 async def get_project(
     project: Project = Depends(get_project_or_404),

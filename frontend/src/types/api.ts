@@ -62,7 +62,13 @@ export interface TestResult {
   test_case_id: string;
   test_id_code: string;
   test_name: string;
+  description?: string | null;
   category: string;
+  method?: string | null;
+  path?: string | null;
+  /** What wrote the test: a model name, or "contract-coverage". */
+  source?: string | null;
+  requires_review?: boolean;
   status: 'passed' | 'failed' | 'error' | 'skipped';
   failure_category: 'none' | 'contract_violation' | 'execution_error' | 'invalid_test' | 'generation_error' | 'infrastructure_failure';
   request_sent_sanitized: Record<string, any>;
@@ -80,7 +86,7 @@ export interface TestRun {
   project_id: string;
   run_uuid: string;
   target_base_url: string;
-  status: 'queued' | 'running' | 'completed' | 'failed';
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   parent_run_id?: string;
   started_at?: string;
   completed_at?: string;
@@ -90,17 +96,59 @@ export interface TestRun {
   failed_tests: number;
   error_tests: number;
   pass_rate_pct: number;
-  summary_metrics: Record<string, any>;
+  summary_metrics: RunMetrics;
   created_at?: string;
   evaluation?: TestEvaluation;
   recent_logs?: ExecutionLogItem[];
 }
 
-export interface WorkflowLaunchPayload {
-  endpoint_id: string;
+/** One statement in the contract, and whether a test checked it. */
+export interface CoverageRule {
+  id: string;
+  label: string;
+  group: 'status' | 'response' | 'auth' | 'input' | 'limit' | 'consistency';
+  state: 'tested' | 'broken' | 'untested';
+  /** Why an untested rule was not tested. */
+  reason?: string;
+}
+
+export interface CoverageTotals {
+  total: number;
+  tested: number;
+  broken: number;
+  percent: number;
+}
+
+export interface EndpointCoverage extends CoverageTotals {
+  method: string;
+  path: string;
+  rules: CoverageRule[];
+}
+
+export interface RunMetrics {
+  taxonomy_breakdown?: Record<string, number>;
+  /** `endpoints` is only sent with a single run, not in lists. */
+  coverage?: CoverageTotals & { endpoints?: EndpointCoverage[] };
+  scope?: { label: string; endpoints: { method: string; path: string }[] };
+  used_credential?: boolean;
+  skipped_tests?: { test_id_code: string; name: string; reason: string }[];
+  skipped_endpoints?: { method: string; path: string; reason: string }[];
+  [key: string]: unknown;
+}
+
+export interface RunStartPayload {
+  /** Leave out to test every endpoint. */
+  endpoint_ids?: string[];
   target_base_url: string;
   testing_objective: string;
   categories: string[];
   auth_token_override?: string;
-  max_repair_attempts: number;
+  read_only?: boolean;
+}
+
+export interface StartedRun {
+  id: string;
+  run_uuid: string;
+  status: string;
+  endpoints: number;
 }

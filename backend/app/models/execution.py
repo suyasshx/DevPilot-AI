@@ -40,6 +40,7 @@ class TestRun(Base, TimestampMixin):
         index=True,
     )
     target_base_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    # queued, running, completed, failed or cancelled
     status: Mapped[str] = mapped_column(
         String(30),
         default="queued",
