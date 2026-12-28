@@ -375,6 +375,15 @@ def test_security_headers_present(client: TestClient) -> None:
     assert "server" not in h
 
 
+def test_head_is_answered_like_get(client: TestClient) -> None:
+    """Link checkers, uptime monitors and header scanners send HEAD, which used to get a 405."""
+    head = client.head("/health/live")
+    assert head.status_code == 200
+    assert head.headers["x-content-type-options"] == "nosniff"
+    assert client.head(f"{API}/projects", headers={"Authorization": ""}).status_code == 401  # still needs a token
+    assert client.head(f"{API}/auth/login").status_code == 405  # there is no GET to answer like
+
+
 def test_cors_only_allows_configured_origins(client: TestClient) -> None:
     preflight = {"Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"}
     allowed = client.options(f"{API}/projects", headers={"Origin": "http://localhost:3000", **preflight})

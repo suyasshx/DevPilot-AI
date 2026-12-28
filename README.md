@@ -43,7 +43,7 @@ The live demo is the real agent running on Render's free tier. If nobody has use
 - A command and a GitHub Action that fail a pull request when the API stops matching its contract. This repository uses it on its own API.
 - A dashboard in React and TypeScript that streams each run as it happens (see [Frontend](#frontend)), and self-contained HTML reports.
 - Security work: accounts with bcrypt and JWT, per-user data isolation, rate limiting, CSP, SSRF protection for test targets, and limits on what an uploaded spec can make the server do.
-- 317 automated tests: 231 for the backend, 45 for the sample API and 41 for the dashboard. CI runs the backend suite on SQLite and PostgreSQL, fails if a model change has no migration, and audits dependencies.
+- 319 automated tests: 233 for the backend, 45 for the sample API and 41 for the dashboard. CI runs the backend suite on SQLite and PostgreSQL, fails if a model change has no migration, and audits dependencies.
 
 | Landing page | Overview |
 |---|---|
@@ -225,7 +225,7 @@ The whole demo runs as one Python process. The FastAPI backend serves the built 
 2. Click Apply. Render runs the build command (installs the Python packages and builds the dashboard) and then the start command (`uvicorn`).
 3. Your demo is live at `https://<service-name>.onrender.com`.
 
-Data lives in SQLite and resets whenever the service restarts, so every visitor starts clean. Free services sleep after 15 minutes without visitors, so the [`keep-demo-awake`](.github/workflows/keep-demo-awake.yml) GitHub Action sends one request to `/healthz` every 12 minutes. If your Render URL differs from `https://devpilot-ai-omkz.onrender.com`, set a repository variable `LIVE_DEMO_URL`.
+Data lives in SQLite and resets whenever the service restarts, so every visitor starts clean. Free services sleep after 15 minutes without visitors, and the next visit has to wait up to a minute. The [`keep-demo-awake`](.github/workflows/keep-demo-awake.yml) GitHub Action is scheduled to call `/healthz` every 12 minutes, but GitHub starts scheduled jobs late, in practice every few hours, so the demo does fall asleep between visits. If your Render URL differs from `https://devpilot-ai-omkz.onrender.com`, set a repository variable `LIVE_DEMO_URL`.
 
 ### Option 2: replay demo on GitHub Pages (free, never sleeps)
 
@@ -329,7 +329,7 @@ Open `http://localhost:3000`, create an account and sign in.
 │   │   ├── templates/         # Offline standalone HTML report Jinja2 template
 │   │   └── validation/        # Contract coverage, schema checks, test validation, deduplication
 │   ├── alembic/               # Database migrations
-│   └── tests/                 # Unit & integration tests (231 tests)
+│   └── tests/                 # Unit & integration tests (233 tests)
 ├── frontend/                  # React 19 + TypeScript + React Router + Vite dashboard
 │   ├── src/
 │   │   ├── pages/             # Landing, Overview, Endpoints, Knowledge, Run agent, Runs
