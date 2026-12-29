@@ -3,6 +3,7 @@ Tests for single-process demo hosting: serving the dashboard and mounting the sa
 """
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,20 @@ def test_sample_api_mounts_under_its_own_package_name(monkeypatch: pytest.Monkey
     import app.main  # noqa: F401
     assert "devpilot_sample_api" in __import__("sys").modules
     assert hasattr(db, "reset") and db.products
+
+
+def test_mounted_sample_api_hashes_its_demo_passwords_cheaply(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At the normal cost, hashing took most of the CPU of the small server the live demo runs on."""
+    def fresh_hash() -> str:
+        for name in [n for n in sys.modules if n.split(".")[0] == "devpilot_sample_api"]:
+            monkeypatch.delitem(sys.modules, name)
+        _, db = load_sample_api(REPO_ROOT / "sample-api")
+        return db.users[1]["password_hash"]
+
+    monkeypatch.delenv("SAMPLE_API_BCRYPT_ROUNDS", raising=False)
+    assert fresh_hash().startswith("$2b$04$")
+    monkeypatch.setenv("SAMPLE_API_BCRYPT_ROUNDS", "5")  # an explicit setting wins
+    assert fresh_hash().startswith("$2b$05$")
 
 
 def test_mounted_sample_api_is_loopback_only() -> None:

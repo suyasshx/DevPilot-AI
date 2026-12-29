@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from .core.config import settings
 from .core.logging import RequestLoggingMiddleware, configure_logging
-from .core.middleware import RateLimitMiddleware, SecurityHeadersMiddleware, rate_limiter
+from .core.middleware import HeadRequestMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware, rate_limiter
 from .db.session import async_session_factory, check_database, engine, init_db
 from .services.demo_service import demo_cleanup_loop
 from .services.run_manager import close_interrupted_runs, run_manager
@@ -90,6 +90,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 
 # Middleware order: the last one added runs first (outermost).
+app.add_middleware(HeadRequestMiddleware)
 # CORS: explicit origins only. Auth uses Bearer tokens (not cookies), so credentials are not needed.
 app.add_middleware(
     CORSMiddleware,

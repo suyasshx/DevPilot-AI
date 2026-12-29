@@ -37,6 +37,9 @@ def load_sample_api(sample_api_dir: Path) -> Tuple[FastAPI, Any]:
     """
     package_dir = sample_api_dir / "app"
     if _SAMPLE_PACKAGE not in sys.modules:
+        # Its accounts are public or thrown away, and the agent creates and signs in to many. At the
+        # usual cost, hashing their passwords would take most of a small server's CPU.
+        os.environ.setdefault("SAMPLE_API_BCRYPT_ROUNDS", "4")
         spec = importlib.util.spec_from_file_location(
             _SAMPLE_PACKAGE, package_dir / "__init__.py", submodule_search_locations=[str(package_dir)]
         )

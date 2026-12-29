@@ -1,7 +1,7 @@
 """
-DevPilot AI - Security middleware: per-IP rate limiting and HTTP security headers.
+DevPilot AI - HTTP middleware: per-IP rate limiting, security headers and HEAD requests.
 
-Both are pure ASGI middleware so they do not buffer streaming (SSE) responses.
+All are pure ASGI middleware so they do not buffer streaming (SSE) responses.
 """
 
 import json
@@ -250,3 +250,18 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+class HeadRequestMiddleware:
+    """Answer HEAD like GET, as HTTP requires. FastAPI only registers GET, so HEAD got a 405.
+
+    Nothing has to remove the body: the web server never sends one in reply to HEAD.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "HEAD":
+            scope = {**scope, "method": "GET"}
+        await self.app(scope, receive, send)
